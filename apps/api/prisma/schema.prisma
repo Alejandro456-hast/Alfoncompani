@@ -1,0 +1,433 @@
+// =========================================================================
+// SCHEMA PRISMA — ALFONCOMPANI (22 TABLAS EN 3FN — POSTGRESQL 17)
+// Fuente de verdad alineada al Capítulo IV (Sección 4.2 / Figura 5 / Tabla 13)
+// =========================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================================
+// DOMINIO 1: SEGURIDAD Y AUDITORÍA (5 TABLAS)
+// =========================================================================
+
+model Rol {
+  id          Int          @id @default(autoincrement())
+  nombre      String       @unique @db.VarChar(50) // ADMIN, RECEPCION, MANTENIMIENTO, CLIENTE
+  descripcion String?      @db.VarChar(200)
+  activo      Boolean      @default(true)
+
+  rolPermisos RolPermiso[]
+  usuarios    Usuario[]
+
+  @@map("roles")
+}
+
+model Permiso {
+  id          Int          @id @default(autoincrement())
+  codigo      String       @unique @db.VarChar(80) // ej. aprobar_extension_0030, cerrar_caja
+  modulo      String       @db.VarChar(50)
+  descripcion String?      @db.VarChar(200)
+
+  rolPermisos RolPermiso[]
+
+  @@map("permisos")
+}
+
+model RolPermiso {
+  rolId     Int     @map("rol_id")
+  permisoId Int     @map("permiso_id")
+
+  rol       Rol     @relation(fields: [rolId], references: [id], onDelete: Cascade)
+  permiso   Permiso @relation(fields: [permisoId], references: [id], onDelete: Cascade)
+
+  @@id([rolId, permisoId])
+  @@map("rol_permiso")
+}
+
+model Usuario {
+  id                Int      @id @default(autoincrement())
+  rolId             Int      @map("rol_id")
+  ciNit             String   @map("ci_nit") @db.VarChar(30)
+  nombreCompleto    String   @map("nombre_completo") @db.VarChar(150)
+  correo            String   @unique @db.VarChar(120)
+  telefono          String   @db.VarChar(25)
+  passwordHash      String   @map("password_hash") @db.VarChar(255)
+  estado            String   @default("ACTIVO") @db.VarChar(20) // ACTIVO, RESTRINGIDO, INACTIVO
+  strikesAcumulados Int      @default(0) @map("strikes_acumulados")
+  creadoEn          DateTime @default(now()) @map("creado_en") @db.Timestamptz
+
+  rol                       Rol                    @relation(fields: [rolId], references: [id])
+  bitacoras                 BitacoraAuditoria[]
+  bloqueosCreados           BloqueoMantenimiento[]
+  reservasComoCliente       Reserva[]              @relation("ReservaCliente")
+  reservasCreadas           Reserva[]              @relation("ReservaCreador")
+  reservasAprobadas         Reserva[]              @relation("ReservaAprobador")
+  contratosEmitidos         Contrato[]
+  turnosCaja                TurnoCaja[]
+  pagosValidados            Pago[]
+  garantiasInspeccionadas   DepositoGarantia[]
+  penalizacionesRecibidas   Penalizacion[]         @relation("PenalizacionUsuario")
+  penalizacionesRegistradas Penalizacion[]         @relation("PenalizacionRegistrador")
+  notificaciones            Notificacion[]
+
+  @@index([rolId])
+  @@map("usuarios")
+}
+
+model BitacoraAuditoria {
+  id              BigInt   @id @default(autoincrement())
+  usuarioId       Int      @map("usuario_id")
+  accion          String   @db.VarChar(50)
+  entidad         String   @db.VarChar(60)
+  registroId      String   @map("registro_id") @db.VarChar(60)
+  datosAnteriores Json?    @map("datos_anteriores") @db.JsonB
+  datosNuevos     Json?    @map("datos_nuevos") @db.JsonB
+  ipOrigen        String?  @map("ip_origen") @db.VarChar(45)
+  creadoEn        DateTime @default(now()) @map("creado_en") @db.Timestamptz
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+
+  @@index([entidad, registroId])
+  @@index([creadoEn])
+  @@map("bitacora_auditoria")
+}
+
+// =========================================================================
+// DOMINIO 2: INFRAESTRUCTURA, TARIFAS Y RECURSOS (7 TABLAS)
+// =========================================================================
+
+model TipoEspacio {
+  id                   Int      @id @default(autoincrement())
+  nombre               String   @unique @db.VarChar(60)
+  horaCierreDefecto    DateTime @map("hora_cierre_defecto") @db.Time(0)
+  permiteExtension0030 Boolean  @default(false) @map("permite_extension_0030")
+  bufferDefectoMin     Int      @default(10) @map("buffer_defecto_min")
+  requiereContrato     Boolean  @default(false) @map("requiere_contrato")
+
+  espacios Espacio[]
+
+  @@map("tipos_espacio")
+}
+
+model Espacio {
+  id                  Int     @id @default(autoincrement())
+  tipoEspacioId       Int     @map("tipo_espacio_id")
+  nombre              String  @db.VarChar(100)
+  ubicacion           String  @db.VarChar(20) // INTERIOR, EXTERIOR
+  capacidad           Int
+  cantidadBalcones    Int     @default(0) @map("cantidad_balcones")
+  tieneCocinaAuxiliar Boolean @default(false) @map("tiene_cocina_auxiliar")
+  duracionMinimaMin   Int     @default(60) @map("duracion_minima_min")
+  tiempoBufferMin     Int     @default(10) @map("tiempo_buffer_min")
+  montoGarantia       Decimal @default(0) @map("monto_garantia") @db.Decimal(10, 2)
+  estado              String  @default("DISPONIBLE") @db.VarChar(20) // DISPONIBLE, MANTENIMIENTO, INACTIVO
+
+  tipoEspacio     TipoEspacio            @relation(fields: [tipoEspacioId], references: [id])
+  tarifas         Tarifa[]
+  bloqueos        BloqueoMantenimiento[]
+  comboDetalles   ComboDetalle[]
+  detalleReservas DetalleReserva[]
+
+  @@index([tipoEspacioId])
+  @@map("espacios")
+}
+
+model Tarifa {
+  id         Int      @id @default(autoincrement())
+  espacioId  Int      @map("espacio_id")
+  modalidad  String   @db.VarChar(30) // POR_HORA, BLOQUE_6H, EXTRA_0030
+  diaSemana  Int?     @map("dia_semana") // 0=Dom .. 6=Sab (null = todos los días)
+  esFeriado  Boolean  @default(false) @map("es_feriado")
+  horaInicio DateTime @map("hora_inicio") @db.Time(0)
+  horaFin    DateTime @map("hora_fin") @db.Time(0)
+  precioBs   Decimal  @map("precio_bs") @db.Decimal(10, 2)
+  vigente    Boolean  @default(true)
+
+  espacio Espacio @relation(fields: [espacioId], references: [id])
+
+  @@index([espacioId, vigente])
+  @@map("tarifas")
+}
+
+model BloqueoMantenimiento {
+  id          Int      @id @default(autoincrement())
+  espacioId   Int      @map("espacio_id")
+  creadoPorId Int      @map("creado_por_id")
+  motivo      String   @db.VarChar(200)
+  fechaInicio DateTime @map("fecha_inicio") @db.Timestamptz
+  fechaFin    DateTime @map("fecha_fin") @db.Timestamptz
+  activo      Boolean  @default(true)
+
+  espacio   Espacio @relation(fields: [espacioId], references: [id])
+  creadoPor Usuario @relation(fields: [creadoPorId], references: [id])
+
+  @@index([espacioId, fechaInicio, fechaFin])
+  @@map("bloqueos_mantenimiento")
+}
+
+model ServicioAdicional {
+  id                    Int     @id @default(autoincrement())
+  nombre                String  @db.VarChar(100)
+  stockTotal            Int     @map("stock_total")
+  precioUnitarioBs      Decimal @map("precio_unitario_bs") @db.Decimal(10, 2)
+  requiereGarantiaExtra Boolean @default(false) @map("requiere_garantia_extra")
+  activo                Boolean @default(true)
+
+  comboDetalles    ComboDetalle[]
+  reservaServicios ReservaServicio[]
+
+  @@map("servicios_adicionales")
+}
+
+model PaqueteCombo {
+  id                  Int     @id @default(autoincrement())
+  nombre              String  @db.VarChar(120)
+  descripcion         String? @db.Text
+  descuentoPorcentaje Decimal @default(0) @map("descuento_porcentaje") @db.Decimal(5, 2)
+  duracionHoras       Int     @map("duracion_horas")
+  montoGarantiaBs     Decimal @default(0) @map("monto_garantia_bs") @db.Decimal(10, 2)
+  activo              Boolean @default(true)
+
+  detalles ComboDetalle[]
+  reservas Reserva[]
+
+  @@map("paquetes_combo")
+}
+
+model ComboDetalle {
+  id             Int  @id @default(autoincrement())
+  comboId        Int  @map("combo_id")
+  espacioId      Int? @map("espacio_id")
+  servicioId     Int? @map("servicio_id")
+  cantidad       Int  @default(1)
+  horasIncluidas Int? @map("horas_incluidas")
+
+  // Restricción SQL en migración custom: CHECK ((espacio_id IS NOT NULL) <> (servicio_id IS NOT NULL))
+  combo    PaqueteCombo       @relation(fields: [comboId], references: [id], onDelete: Cascade)
+  espacio  Espacio?           @relation(fields: [espacioId], references: [id])
+  servicio ServicioAdicional? @relation(fields: [servicioId], references: [id])
+
+  @@index([comboId])
+  @@map("combo_detalle")
+}
+
+// =========================================================================
+// DOMINIO 3: RESERVAS Y CONTRATOS (4 TABLAS)
+// =========================================================================
+
+model Reserva {
+  id                  Int       @id @default(autoincrement())
+  clienteId           Int       @map("cliente_id")
+  creadoPorId         Int       @map("creado_por_id")
+  comboId             Int?      @map("combo_id")
+  promocionId         Int?      @map("promocion_id")
+  aprobadoPorId       Int?      @map("aprobado_por_id")
+  codigoReserva       String    @unique @map("codigo_reserva") @db.VarChar(30)
+  tokenQr             String    @unique @default(uuid()) @map("token_qr") @db.Uuid
+  estado              String    @db.VarChar(30) // HOLD, PEND_APROB_ADMIN, CONFIRMADA, EN_CURSO, COMPLETADA, CANCELADA, EXPIRADA, NO_SHOW
+  expiraHoldEn        DateTime? @map("expira_hold_en") @db.Timestamptz
+  esExtensionEspecial Boolean   @default(false) @map("es_extension_especial")
+  subtotalBs          Decimal   @map("subtotal_bs") @db.Decimal(10, 2)
+  descuentoBs         Decimal   @default(0) @map("descuento_bs") @db.Decimal(10, 2)
+  totalBs             Decimal   @map("total_bs") @db.Decimal(10, 2)
+  checkinEn           DateTime? @map("checkin_en") @db.Timestamptz
+  creadoEn            DateTime  @default(now()) @map("creado_en") @db.Timestamptz
+
+  cliente        Usuario           @relation("ReservaCliente", fields: [clienteId], references: [id])
+  creadoPor      Usuario           @relation("ReservaCreador", fields: [creadoPorId], references: [id])
+  aprobadoPor    Usuario?          @relation("ReservaAprobador", fields: [aprobadoPorId], references: [id])
+  combo          PaqueteCombo?     @relation(fields: [comboId], references: [id])
+  promocion      Promocion?        @relation(fields: [promocionId], references: [id])
+  detalles       DetalleReserva[]
+  servicios      ReservaServicio[]
+  contrato       Contrato?
+  pagos          Pago[]
+  garantia       DepositoGarantia?
+  penalizaciones Penalizacion[]
+  notificaciones Notificacion[]
+
+  @@index([estado, expiraHoldEn])
+  @@index([clienteId])
+  @@map("reservas")
+}
+
+model DetalleReserva {
+  id                Int                       @id @default(autoincrement())
+  reservaId         Int                       @map("reserva_id")
+  espacioId         Int                       @map("espacio_id")
+  fechaInicio       DateTime                  @map("fecha_inicio") @db.Timestamptz
+  fechaFin          DateTime                  @map("fecha_fin") @db.Timestamptz
+  fechaFinConBuffer DateTime                  @map("fecha_fin_con_buffer") @db.Timestamptz
+  // Columna GENERATED ALWAYS AS (tstzrange(fecha_inicio, fecha_fin_con_buffer, '[)')) STORED en migración SQL.
+  // Se declara opcional (?) en Prisma para permitir prisma.detalleReserva.create() sin SQL crudo.
+  rangoEfectivo     Unsupported("tstzrange")? @map("rango_efectivo")
+  estadoBloque      String                    @map("estado_bloque") @db.VarChar(25)
+  tarifaAplicadaBs  Decimal                   @map("tarifa_aplicada_bs") @db.Decimal(10, 2)
+  subtotalBs        Decimal                   @map("subtotal_bs") @db.Decimal(10, 2)
+
+  reserva Reserva @relation(fields: [reservaId], references: [id], onDelete: Cascade)
+  espacio Espacio @relation(fields: [espacioId], references: [id])
+
+  @@index([reservaId])
+  @@index([espacioId, estadoBloque])
+  @@map("detalle_reservas")
+}
+
+model ReservaServicio {
+  id                Int     @id @default(autoincrement())
+  reservaId         Int     @map("reserva_id")
+  servicioId        Int     @map("servicio_id")
+  cantidad          Int
+  precioHistoricoBs Decimal @map("precio_historico_bs") @db.Decimal(10, 2)
+  estadoDevolucion  String  @default("PENDIENTE") @map("estado_devolucion") @db.VarChar(25) // PENDIENTE, DEVUELTO, DANADO
+
+  reserva  Reserva           @relation(fields: [reservaId], references: [id], onDelete: Cascade)
+  servicio ServicioAdicional @relation(fields: [servicioId], references: [id])
+
+  @@index([reservaId])
+  @@map("reserva_servicios")
+}
+
+model Contrato {
+  id                  Int       @id @default(autoincrement())
+  reservaId           Int       @unique @map("reserva_id")
+  emitidoPorId        Int       @map("emitido_por_id")
+  numeroContrato      String    @unique @map("numero_contrato") @db.VarChar(40)
+  horaCierrePactada   DateTime  @map("hora_cierre_pactada") @db.Time(0)
+  clausulasEspeciales String?   @map("clausulas_especiales") @db.Text
+  urlPdf              String    @map("url_pdf") @db.VarChar(255)
+  estadoFirma         String    @default("PENDIENTE") @map("estado_firma") @db.VarChar(25) // PENDIENTE, FIRMADO, ANULADO
+  fechaFirma          DateTime? @map("fecha_firma") @db.Timestamptz
+
+  reserva    Reserva @relation(fields: [reservaId], references: [id])
+  emitidoPor Usuario @relation(fields: [emitidoPorId], references: [id])
+
+  @@map("contratos")
+}
+
+// =========================================================================
+// DOMINIO 4: FINANZAS, CAJA Y GARANTÍAS (4 TABLAS)
+// =========================================================================
+
+model TurnoCaja {
+  id                    Int       @id @default(autoincrement())
+  operadorId            Int       @map("operador_id")
+  fechaApertura         DateTime  @default(now()) @map("fecha_apertura") @db.Timestamptz
+  fechaCierre           DateTime? @map("fecha_cierre") @db.Timestamptz
+  montoInicialBs        Decimal   @map("monto_inicial_bs") @db.Decimal(10, 2)
+  totalEfectivoEsperado Decimal   @default(0) @map("total_efectivo_esperado") @db.Decimal(10, 2)
+  totalQrEsperado       Decimal   @default(0) @map("total_qr_esperado") @db.Decimal(10, 2)
+  totalRealDeclarado    Decimal?  @map("total_real_declarado") @db.Decimal(10, 2)
+  diferenciaBs          Decimal?  @map("diferencia_bs") @db.Decimal(10, 2)
+  estado                String    @default("ABIERTO") @db.VarChar(20) // ABIERTO, CERRADO
+
+  operador  Usuario            @relation(fields: [operadorId], references: [id])
+  pagos     Pago[]
+  garantias DepositoGarantia[]
+
+  @@index([operadorId, estado])
+  @@map("turnos_caja")
+}
+
+model Pago {
+  id             Int      @id @default(autoincrement())
+  reservaId      Int      @map("reserva_id")
+  turnoCajaId    Int?     @map("turno_caja_id")
+  validadoPorId  Int?     @map("validado_por_id")
+  tipoPago       String   @map("tipo_pago") @db.VarChar(25) // ADELANTO_50, SALDO, TOTAL, REEMBOLSO
+  metodo         String   @db.VarChar(25) // QR, EFECTIVO, TRANSFERENCIA
+  montoBs        Decimal  @map("monto_bs") @db.Decimal(10, 2)
+  comprobanteUrl String?  @map("comprobante_url") @db.VarChar(255)
+  estado         String   @default("PENDIENTE") @db.VarChar(25) // PENDIENTE, VERIFICADO, RECHAZADO
+  fechaPago      DateTime @default(now()) @map("fecha_pago") @db.Timestamptz
+
+  reserva     Reserva    @relation(fields: [reservaId], references: [id])
+  turnoCaja   TurnoCaja? @relation(fields: [turnoCajaId], references: [id])
+  validadoPor Usuario?   @relation(fields: [validadoPorId], references: [id])
+
+  @@index([reservaId])
+  @@index([turnoCajaId])
+  @@map("pagos")
+}
+
+model DepositoGarantia {
+  id                Int       @id @default(autoincrement())
+  reservaId         Int       @unique @map("reserva_id")
+  turnoCajaId       Int?      @map("turno_caja_id")
+  inspeccionadoPorId Int?     @map("inspeccionado_por_id")
+  montoRecibidoBs   Decimal   @map("monto_recibido_bs") @db.Decimal(10, 2)
+  estado            String    @default("PENDIENTE") @db.VarChar(30) // PENDIENTE, RECIBIDA, DEVUELTA, RETENIDA_PARCIAL, RETENIDA_TOTAL
+  montoRetenidoBs   Decimal   @default(0) @map("monto_retenido_bs") @db.Decimal(10, 2)
+  actaInspeccion    String?   @map("acta_inspeccion") @db.Text
+  fechaResolucion   DateTime? @map("fecha_resolucion") @db.Timestamptz
+
+  reserva          Reserva    @relation(fields: [reservaId], references: [id])
+  turnoCaja        TurnoCaja? @relation(fields: [turnoCajaId], references: [id])
+  inspeccionadoPor Usuario?   @relation(fields: [inspeccionadoPorId], references: [id])
+
+  @@map("depositos_garantia")
+}
+
+model Promocion {
+  id            Int      @id @default(autoincrement())
+  codigoCupon   String   @unique @map("codigo_cupon") @db.VarChar(40)
+  descripcion   String?  @db.VarChar(200)
+  tipoDescuento String   @map("tipo_descuento") @db.VarChar(20) // PORCENTAJE, MONTO_FIJO
+  valor         Decimal  @db.Decimal(10, 2)
+  fechaInicio   DateTime @map("fecha_inicio") @db.Date
+  fechaFin      DateTime @map("fecha_fin") @db.Date
+  limiteUsos    Int      @map("limite_usos")
+  usosActuales  Int      @default(0) @map("usos_actuales")
+  activo        Boolean  @default(true)
+
+  reservas Reserva[]
+
+  @@map("promociones")
+}
+
+// =========================================================================
+// DOMINIO 5: CONTROL Y COMUNICACIÓN (2 TABLAS)
+// =========================================================================
+
+model Penalizacion {
+  id              Int      @id @default(autoincrement())
+  usuarioId       Int      @map("usuario_id")
+  reservaId       Int      @map("reserva_id")
+  registradoPorId Int      @map("registrado_por_id")
+  motivo          String   @db.VarChar(40) // NO_SHOW, CANCELACION_TARDIA, EXCESO_HORARIO, DANO
+  puntosStrike    Int      @default(1) @map("puntos_strike")
+  multaBs         Decimal  @default(0) @map("multa_bs") @db.Decimal(10, 2)
+  resuelta        Boolean  @default(false)
+  fechaRegistro   DateTime @default(now()) @map("fecha_registro") @db.Timestamptz
+
+  usuario       Usuario @relation("PenalizacionUsuario", fields: [usuarioId], references: [id])
+  reserva       Reserva @relation(fields: [reservaId], references: [id])
+  registradoPor Usuario @relation("PenalizacionRegistrador", fields: [registradoPorId], references: [id])
+
+  @@index([usuarioId, resuelta])
+  @@map("penalizaciones")
+}
+
+model Notificacion {
+  id             Int       @id @default(autoincrement())
+  usuarioId      Int       @map("usuario_id")
+  reservaId      Int?      @map("reserva_id")
+  canal          String    @db.VarChar(25) // CORREO, WHATSAPP_LINK, SISTEMA
+  tipo           String    @db.VarChar(35) // CONFIRMACION, RECORDATORIO, APROBACION_0030, EXPIRACION
+  mensaje        String    @db.Text
+  programadaPara DateTime  @map("programada_para") @db.Timestamptz
+  estadoEnvio    String    @default("PENDIENTE") @map("estado_envio") @db.VarChar(25) // PENDIENTE, ENVIADA, FALLIDA
+  enviadaEn      DateTime? @map("enviada_en") @db.Timestamptz
+
+  usuario Usuario  @relation(fields: [usuarioId], references: [id])
+  reserva Reserva? @relation(fields: [reservaId], references: [id])
+
+  @@index([estadoEnvio, programadaPara])
+  @@map("notificaciones")
+}

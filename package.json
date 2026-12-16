@@ -1,0 +1,24 @@
+{
+  "name": "alfoncompani-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma Web Integral para el Complejo Privado Deportivo y de Eventos AlfonCompani (Mallasilla, La Paz, Bolivia)",
+  "packageManager": "pnpm@11.5.3",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel -r dev",
+    "dev:api": "pnpm --filter @alfoncompani/api dev",
+    "dev:web": "pnpm --filter @alfoncompani/web dev",
+    "build": "pnpm --filter @alfoncompani/shared build && pnpm --filter @alfoncompani/api build && pnpm --filter @alfoncompani/web build",
+    "test": "pnpm --filter @alfoncompani/api test && pnpm --filter @alfoncompani/api test:e2e",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @alfoncompani/api prisma:migrate:deploy",
+    "db:seed": "pnpm --filter @alfoncompani/api prisma:seed",
+    "db:generate": "pnpm --filter @alfoncompani/api prisma:generate",
+    "db:studio": "pnpm --filter @alfoncompani/api prisma:studio"
+  }
+}

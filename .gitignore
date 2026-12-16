@@ -1,0 +1,21 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Compilados y cachés
+dist/
+build/
+.svelte-kit/
+coverage/
+*.tsbuildinfo
+
+# Variables de entorno locales
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Archivos del sistema / IDE
+.DS_Store
+Thumbs.db
+*.log
