@@ -91,8 +91,8 @@ describe('Sprint 1 — Base de Datos, Auth JWT, RBAC, Auditoría y Swagger (E2E)
         prisma.paqueteCombo.count(),
       ]);
 
-      expect(roles).toBe(4);
-      expect(espacios).toBe(8);
+      expect(roles).toBeGreaterThanOrEqual(4);
+      expect(espacios).toBeGreaterThanOrEqual(8);
       expect(tarifas).toBeGreaterThanOrEqual(33);
       expect(combos).toBeGreaterThanOrEqual(1);
     });

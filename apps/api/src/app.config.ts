@@ -53,6 +53,10 @@ export function configurarAplicacion(app: INestApplication): void {
     .addTag('Autenticación', 'Registro, inicio de sesión JWT, perfil y cierre de sesión')
     .addTag('Usuarios y RBAC', 'Gestión de cuentas, roles y permisos granulares')
     .addTag('Auditoría', 'Consulta de la bitácora inmutable de acciones críticas')
+    .addTag('Infraestructura — Espacios', 'Catálogo y administración de tipos de espacio y espacios físicos')
+    .addTag('Infraestructura — Tarifas y Cotizador', 'Tarifas dinámicas en Bs y motor de cotización en America/La_Paz')
+    .addTag('Infraestructura — Servicios y Combos', 'Servicios adicionales con stock y paquetes combo transaccionales')
+    .addTag('Infraestructura — Bloqueos de Mantenimiento', 'Bloqueos operativos con detección de reservas afectadas')
     .build();
 
   const documento = SwaggerModule.createDocument(app, swaggerConfig);

@@ -6,6 +6,7 @@ import { AuditoriaInterceptor } from './auditoria/auditoria.interceptor';
 import { AuditoriaModule } from './auditoria/auditoria.module';
 import { AuthModule } from './auth/auth.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { InfraestructuraModule } from './infraestructura/infraestructura.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SaludController } from './salud.controller';
 
@@ -32,6 +33,7 @@ import { SaludController } from './salud.controller';
     PrismaModule,
     AuditoriaModule,
     AuthModule,
+    InfraestructuraModule,
   ],
   controllers: [SaludController],
   providers: [
