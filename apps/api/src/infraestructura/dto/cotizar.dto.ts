@@ -6,6 +6,8 @@ import {
   IsDateString,
   IsInt,
   IsOptional,
+  IsString,
+  MaxLength,
   Min,
   Validate,
   ValidateIf,
@@ -98,7 +100,7 @@ export class CotizarReservaDto {
   })
   @IsOptional()
   @IsBoolean({ message: 'esFeriado debe ser booleano.' })
-  esFeriado?: boolean = false;
+  esFeriado?: boolean;
 
   @ApiPropertyOptional({
     description: 'Lista opcional de servicios adicionales a incluir en la cotización',
@@ -109,4 +111,24 @@ export class CotizarReservaDto {
   @ValidateNested({ each: true })
   @Type(() => ServicioCotizarItemDto)
   servicios?: ServicioCotizarItemDto[];
+
+  @ApiPropertyOptional({
+    description: 'Código opcional de cupón promocional a aplicar (HU-17)',
+    example: 'MALLASILLA10',
+  })
+  @IsOptional()
+  @IsString({ message: 'codigoPromocion debe ser texto.' })
+  @MaxLength(40)
+  codigoPromocion?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'ID opcional del cliente para evaluar porcentaje de adelanto requerido según strikes (RN-08)',
+    example: 4,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'clienteId debe ser entero.' })
+  @Min(1)
+  clienteId?: number;
 }

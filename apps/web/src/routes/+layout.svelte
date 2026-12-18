@@ -68,6 +68,46 @@
       ),
     ),
   );
+
+  let puedeCajaYPagos = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.ABRIR_CAJA,
+          PermisoCodigo.CERRAR_CAJA,
+          PermisoCodigo.VALIDAR_PAGO_QR,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
+
+  let puedeContratos = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.GESTIONAR_CONTRATOS),
+    ),
+  );
+
+  let puedeGarantias = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.GESTIONAR_GARANTIAS,
+          PermisoCodigo.INSPECCIONAR_GARANTIAS,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
+
+  let puedePromocionesYStrikes = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.GESTIONAR_PROMOCIONES,
+          PermisoCodigo.REGISTRAR_PENALIZACIONES,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
 </script>
 
 <div class="min-h-screen flex flex-col">
@@ -110,6 +150,38 @@
             class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 transition-colors"
           >
             Check-in QR
+          </a>
+        {/if}
+        {#if puedeCajaYPagos}
+          <a
+            href="/recepcion/caja"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 transition-colors"
+          >
+            Caja y Pagos
+          </a>
+        {/if}
+        {#if puedeContratos}
+          <a
+            href="/recepcion/contratos"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 transition-colors"
+          >
+            Contratos
+          </a>
+        {/if}
+        {#if puedeGarantias}
+          <a
+            href="/recepcion/garantias"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 transition-colors"
+          >
+            Garantías
+          </a>
+        {/if}
+        {#if puedePromocionesYStrikes}
+          <a
+            href="/admin/promociones"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 transition-colors"
+          >
+            Promociones y Strikes
           </a>
         {/if}
         {#if puedeAprobarExtension}

@@ -37,16 +37,22 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       const codigoMeta = this.obtenerCodigoPg(exception);
 
       if (exception.code === 'P2002' || codigoMeta === '23505') {
+        const esTurnoDuplicado = exception.message.includes(
+          'uq_turno_abierto_por_operador',
+        );
         const campos = Array.isArray(exception.meta?.target)
           ? (exception.meta.target as string[]).join(', ')
           : undefined;
-        const mensaje = campos
-          ? `Ya existe un registro con el mismo valor en: ${campos}.`
-          : 'El registro incumple una restricción de unicidad en la base de datos.';
+        const mensaje = esTurnoDuplicado
+          ? 'El operador ya cuenta con un turno de caja ABIERTO. Debe cerrarlo antes de abrir uno nuevo (RN-07).'
+          : campos
+            ? `Ya existe un registro con el mismo valor en: ${campos}.`
+            : 'El registro incumple una restricción de unicidad en la base de datos.';
 
         response.status(HttpStatus.CONFLICT).json({
           statusCode: HttpStatus.CONFLICT,
           error: 'Conflict',
+          codigoPg: '23505',
           message: mensaje,
         });
         return;

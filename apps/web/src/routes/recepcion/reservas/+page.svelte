@@ -186,8 +186,8 @@
         Agenda Operativa de Recepción
       </h1>
       <p class="text-xs text-slate-600">
-        Control diario de reservas, registro presencial a nombre de clientes, confirmación operativa
-        (puente Sprint 3) y enlace directo a Check-in QR.
+        Control diario de reservas, registro presencial a nombre de clientes, enlace directo a Caja /
+        Pagos (RN-05) y Validación Check-in QR (RN-06).
       </p>
     </div>
 
@@ -198,6 +198,14 @@
       >
         + Reserva Presencial
       </a>
+      {#if puedeConfirmarPuente}
+        <a
+          href="/recepcion/caja"
+          class="px-3.5 py-2 rounded-md border border-emerald-700 text-emerald-900 bg-emerald-50 text-xs font-semibold hover:bg-emerald-100"
+        >
+          Caja y Pagos →
+        </a>
+      {/if}
       {#if puedeCheckin}
         <a
           href="/recepcion/checkin"
@@ -303,9 +311,16 @@
     {#if paseSeleccionado}
       <section class="rounded-lg border-2 border-sky-600 bg-sky-50 p-4 space-y-3 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <strong>Pase Digital QR de <code>{paseSeleccionado.codigoReserva}</code></strong> —
-            UUID: <code class="bg-white px-2 py-0.5 rounded border border-sky-200">{paseSeleccionado.tokenQr}</code>
+          <div class="space-y-0.5">
+            <div>
+              <strong>Pase Digital QR de <code>{paseSeleccionado.codigoReserva}</code></strong> —
+              UUID: <code class="bg-white px-2 py-0.5 rounded border border-sky-200">{paseSeleccionado.tokenQr}</code>
+            </div>
+            <div class="text-slate-700">
+              Total: <strong>{Number(paseSeleccionado.totalBs).toFixed(2)} Bs</strong> ·
+              Pagado: <strong class="text-emerald-800">{Number(paseSeleccionado.pagadoBs).toFixed(2)} Bs</strong> ·
+              Saldo: <strong>{Number(paseSeleccionado.saldoPendienteBs).toFixed(2)} Bs</strong>
+            </div>
           </div>
           <div class="flex gap-2">
             {#if puedeCheckin}
@@ -378,29 +393,50 @@
                     <div>
                       <strong>{det.espacioNombre}</strong>:
                       {formatearFechaHora(det.fechaInicio)} → {formatearFechaHora(det.fechaFin)}
+                      <span class="text-slate-500">({Number(det.subtotalBs).toFixed(2)} Bs)</span>
                     </div>
                   {/each}
                   {#if res.servicios.length > 0}
                     <div class="text-slate-500">
-                      Servicios: {res.servicios.map((s) => `${s.servicioNombre}×${s.cantidad}`).join(', ')}
+                      Servicios: {res.servicios.map((s) => `${s.servicioNombre}×${s.cantidad} (${Number(s.subtotalBs).toFixed(2)} Bs)`).join(', ')}
                     </div>
                   {/if}
                 </td>
-                <td class="p-3 align-top">
-                  <div class="font-bold text-slate-900">{res.totalBs.toFixed(2)} Bs</div>
-                  <div class="text-slate-600">Saldo: {res.saldoPendienteBs.toFixed(2)} Bs</div>
+                <td class="p-3 align-top space-y-0.5">
+                  <div class="font-bold text-slate-900">Total: {Number(res.totalBs).toFixed(2)} Bs</div>
+                  <div class="text-emerald-700">Pagado: {Number(res.pagadoBs).toFixed(2)} Bs</div>
+                  <div class="text-slate-600">Saldo: {Number(res.saldoPendienteBs).toFixed(2)} Bs</div>
+                  {#if res.requiereContrato}
+                    <div class="text-[11px] text-indigo-800">
+                      Contrato: <strong>{res.contratoResumen?.estadoFirma ?? 'SIN EMITIR'}</strong>
+                    </div>
+                  {/if}
+                  {#if Number(res.montoGarantiaBs) > 0}
+                    <div class="text-[11px] text-amber-900">
+                      Garantía ({Number(res.montoGarantiaBs).toFixed(2)} Bs):
+                      <strong>{res.garantiaResumen?.estado ?? 'PENDIENTE'}</strong>
+                    </div>
+                  {/if}
                 </td>
                 <td class="p-3 align-top space-y-1.5">
                   <div class="flex flex-wrap gap-1.5">
-                    {#if res.estado === 'HOLD' && puedeConfirmarPuente && seg > 0}
+                    {#if ['HOLD', 'CONFIRMADA', 'EN_CURSO'].includes(res.estado) && res.saldoPendienteBs > 0 && puedeConfirmarPuente}
+                      <a
+                        href={`/recepcion/caja?reservaId=${res.id}`}
+                        class="px-2.5 py-1 rounded bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                      >
+                        Cobrar en Caja
+                      </a>
+                    {/if}
+
+                    {#if res.estado === 'HOLD' && puedeConfirmarPuente && seg > 0 && res.pagadoBs >= res.adelantoMinimoBs}
                       <button
                         type="button"
                         disabled={procesandoId === res.id}
                         onclick={() => confirmarHoldOperativo(res)}
-                        title="Puente operativo Sprint 3 (en Sprint 4 validará pago del 50 % y turno de caja)"
-                        class="px-2.5 py-1 rounded bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                        class="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
                       >
-                        Confirmar (Puente S3)
+                        Confirmar
                       </button>
                     {/if}
 

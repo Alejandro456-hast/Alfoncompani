@@ -15,6 +15,10 @@ coverage/
 .env.*.local
 !.env.example
 
+# Archivos subidos y PDFs generados localmente
+uploads/
+apps/api/uploads/
+
 # Archivos del sistema / IDE
 .DS_Store
 Thumbs.db

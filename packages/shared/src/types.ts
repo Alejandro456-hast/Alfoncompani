@@ -1,8 +1,16 @@
 import type {
   EstadoEspacio,
+  EstadoFirmaContrato,
+  EstadoGarantia,
+  EstadoPago,
+  EstadoTurnoCaja,
   EstadoUsuario,
+  MetodoPago,
   ModalidadTarifa,
+  MotivoPenalizacion,
   RolNombre,
+  TipoDescuento,
+  TipoPago,
   UbicacionEspacio,
 } from './enums';
 
@@ -185,6 +193,9 @@ export interface ResultadoCotizacionDto {
   descuentoBs: number;
   totalBs: number;
   adelantoMinimoBs: number;
+  porcentajeAdelantoRequerido?: number;
+  codigoPromocion?: string | null;
+  descuentoPromocionBs?: number;
   montoGarantiaBs: number;
   observaciones: string[];
 }
@@ -274,6 +285,7 @@ export interface ClienteBusquedaDto {
   correo: string;
   telefono: string;
   estado: string;
+  strikesAcumulados?: number;
 }
 
 export interface DetalleReservaDto {
@@ -313,6 +325,8 @@ export interface ReservaDto {
   aprobadoPorNombre?: string | null;
   comboId: number | null;
   comboNombre?: string | null;
+  promocionId?: number | null;
+  codigoPromocion?: string | null;
   estado: string;
   expiraHoldEn: string | null;
   esExtensionEspecial: boolean;
@@ -322,10 +336,24 @@ export interface ReservaDto {
   totalBs: number;
   pagadoBs: number;
   saldoPendienteBs: number;
+  porcentajeAdelantoRequerido?: number;
   adelantoMinimoBs: number;
   montoGarantiaBs: number;
   checkinEn: string | null;
   creadoEn: string;
+  contratoResumen?: {
+    id: number;
+    numeroContrato: string;
+    estadoFirma: string;
+    fechaFirma: string | null;
+  } | null;
+  garantiaResumen?: {
+    id: number;
+    montoRecibidoBs: number;
+    montoRetenidoBs: number;
+    estado: string;
+    inspeccionada: boolean;
+  } | null;
   detalles: DetalleReservaDto[];
   servicios: ReservaServicioDto[];
 }
@@ -355,6 +383,20 @@ export interface ValidacionQrRecepcionDto {
   checkinEn: string | null;
   esExtensionEspecial: boolean;
   requiereContrato: boolean;
+  montoGarantiaBs: number;
+  contratoResumen: {
+    id: number;
+    numeroContrato: string;
+    estadoFirma: string;
+    fechaFirma: string | null;
+  } | null;
+  garantiaResumen: {
+    id: number;
+    montoRecibidoBs: number;
+    montoRetenidoBs: number;
+    estado: string;
+    inspeccionada: boolean;
+  } | null;
   cliente: ClienteBusquedaDto;
   detalles: DetalleReservaDto[];
   servicios: ReservaServicioDto[];
@@ -365,4 +407,145 @@ export interface ValidacionQrRecepcionDto {
     pagadoBs: number;
     saldoPendienteBs: number;
   };
+}
+
+// =========================================================================
+// DOMINIOS 4 Y 5: CONTRATOS, CAJA, PAGOS, GARANTÍAS, PROMOS Y STRIKES (SPRINT 4)
+// =========================================================================
+
+export interface ContratoDto {
+  id: number;
+  reservaId: number;
+  codigoReserva: string;
+  estadoReserva: string;
+  emitidoPorId: number;
+  emitidoPorNombre: string;
+  numeroContrato: string;
+  horaCierrePactada: string; // HH:mm
+  clausulasEspeciales: string | null;
+  estadoFirma: EstadoFirmaContrato | string;
+  fechaFirma: string | null;
+  cliente: ClienteBusquedaDto;
+  totalReservaBs: number;
+  montoGarantiaBs: number;
+  detalles: DetalleReservaDto[];
+}
+
+export interface TurnoCajaDto {
+  id: number;
+  operadorId: number;
+  operadorNombre: string;
+  fechaApertura: string;
+  fechaCierre: string | null;
+  montoInicialBs: number;
+  cobrosEfectivoBs: number;
+  cobrosQrTransferenciaBs: number;
+  garantiasEfectivoRecibidasBs: number;
+  devolucionesGarantiaEfectivoBs: number;
+  totalEfectivoEsperado: number;
+  totalQrEsperado: number;
+  totalRealDeclarado: number | null;
+  diferenciaBs: number | null;
+  estado: EstadoTurnoCaja | string;
+  cantidadTransacciones: number;
+}
+
+export interface InstruccionesQrReservaDto {
+  reservaId: number;
+  codigoReserva: string;
+  estadoReserva: string;
+  bancoSimulado: string;
+  titularCuenta: string;
+  glosaSugerida: string;
+  qrPagoDataUrl: string;
+  totalBs: number;
+  pagadoVerificadoBs: number;
+  pagadoPendienteBs: number;
+  porcentajeAdelantoRequerido: number;
+  adelantoMinimoRequeridoBs: number;
+  faltaParaConfirmarBs: number;
+  saldoTotalPendienteBs: number;
+  restringidoPorStrikes: boolean;
+  strikesCliente: number;
+}
+
+export interface PagoDto {
+  id: number;
+  reservaId: number;
+  codigoReserva: string;
+  estadoReserva: string;
+  clienteId: number;
+  clienteNombre: string;
+  clienteCiNit: string;
+  turnoCajaId: number | null;
+  validadoPorId: number | null;
+  validadoPorNombre: string | null;
+  tipoPago: TipoPago | string;
+  metodo: MetodoPago | string;
+  montoBs: number;
+  referencia: string | null;
+  tieneComprobante: boolean;
+  estado: EstadoPago | string;
+  fechaPago: string;
+}
+
+export interface DepositoGarantiaDto {
+  id: number;
+  reservaId: number;
+  codigoReserva: string;
+  estadoReserva: string;
+  cliente: ClienteBusquedaDto;
+  espaciosNombres: string[];
+  turnoCajaId: number | null;
+  inspeccionadoPorId: number | null;
+  inspeccionadoPorNombre: string | null;
+  montoRecibidoBs: number;
+  montoRetenidoBs: number;
+  montoDevueltoBs: number;
+  estado: EstadoGarantia | string;
+  actaInspeccion: string | null;
+  fechaResolucion: string | null;
+}
+
+export interface PromocionDto {
+  id: number;
+  codigoCupon: string;
+  descripcion: string | null;
+  tipoDescuento: TipoDescuento | string;
+  valor: number;
+  fechaInicio: string; // YYYY-MM-DD
+  fechaFin: string; // YYYY-MM-DD
+  limiteUsos: number;
+  usosActuales: number;
+  usosDisponibles: number;
+  vigenteHoy: boolean;
+  activo: boolean;
+}
+
+export interface ValidacionPromocionDto {
+  valido: boolean;
+  mensaje: string;
+  promocion: PromocionDto;
+  montoBaseBs: number;
+  descuentoCalculadoBs: number;
+  montoFinalBs: number;
+}
+
+export interface PenalizacionDto {
+  id: number;
+  usuarioId: number;
+  usuarioNombre: string;
+  usuarioCiNit: string;
+  usuarioCorreo: string;
+  strikesAcumuladosUsuario: number;
+  estadoUsuario: string;
+  reservaId: number;
+  codigoReserva: string;
+  registradoPorId: number;
+  registradoPorNombre: string;
+  motivo: MotivoPenalizacion | string;
+  puntosStrike: number;
+  multaBs: number;
+  resuelta: boolean;
+  fechaRegistro: string;
 }

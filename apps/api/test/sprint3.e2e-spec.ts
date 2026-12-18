@@ -97,6 +97,21 @@ describe('Sprint 3 — Motor de Reservas Concurrentes, >00:30, Cron HOLD y Pase 
 
   afterAll(async () => {
     if (idsLimpieza.reservas.length > 0) {
+      const pagosAsociados = await prisma.pago.findMany({
+        where: { reservaId: { in: idsLimpieza.reservas } },
+        select: { id: true },
+      });
+      if (pagosAsociados.length > 0) {
+        await prisma.bitacoraAuditoria.deleteMany({
+          where: {
+            entidad: 'pagos',
+            registroId: { in: pagosAsociados.map((p) => String(p.id)) },
+          },
+        });
+        await prisma.pago.deleteMany({
+          where: { reservaId: { in: idsLimpieza.reservas } },
+        });
+      }
       await prisma.bitacoraAuditoria.deleteMany({
         where: {
           entidad: 'reservas',
@@ -533,11 +548,21 @@ describe('Sprint 3 — Motor de Reservas Concurrentes, >00:30, Cron HOLD y Pase 
         .set('Authorization', `Bearer ${clienteToken}`)
         .expect(400);
 
-      // Confirmar reserva futura -> Pase QR se emite, pero el Check-in DEBE rechazarse por ser de días futuros (>2h antes)
+      // Confirmar reserva futura sin pago debe rechazarse con 400 (cierre puente RN-05), y al registrar pago 50 % pasa a CONFIRMADA
       await request(app.getHttpServer())
         .patch(`/api/reservas/${reservaFuturaId}/confirmar`)
         .set('Authorization', `Bearer ${recepcionToken}`)
-        .expect(200);
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/pagos/presencial')
+        .set('Authorization', `Bearer ${recepcionToken}`)
+        .send({
+          reservaId: reservaFuturaId,
+          metodo: 'TRANSFERENCIA',
+          montoBs: resFutura.body.adelantoMinimoBs,
+        })
+        .expect(201);
 
       const paseFuturo = await request(app.getHttpServer())
         .get(`/api/reservas/${reservaFuturaId}/pase-qr`)
@@ -633,12 +658,17 @@ describe('Sprint 3 — Motor de Reservas Concurrentes, >00:30, Cron HOLD y Pase 
         });
       }
 
-      // Recepción confirma la reserva (puente Sprint 3) -> CONFIRMADA
-      const confirmada = await request(app.getHttpServer())
-        .patch(`/api/reservas/${reservaId}/confirmar`)
+      // Recepción registra cobro del adelanto mínimo del 50 % -> confirma automáticamente la reserva (RN-05)
+      const cobro = await request(app.getHttpServer())
+        .post('/api/pagos/presencial')
         .set('Authorization', `Bearer ${recepcionToken}`)
-        .expect(200);
-      expect(confirmada.body.estado).toBe(EstadoReserva.CONFIRMADA);
+        .send({
+          reservaId,
+          metodo: 'TRANSFERENCIA',
+          montoBs: resEnVentana.body.adelantoMinimoBs,
+        })
+        .expect(201);
+      expect(cobro.body.estadoReservaActual).toBe(EstadoReserva.CONFIRMADA);
 
       // Cliente obtiene su Pase Digital QR con imagen Base64 válida
       const pase = await request(app.getHttpServer())

@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ALGUN_PERMISO_KEY } from '../decorators/algun-permiso.decorator';
 import { PERMISOS_KEY } from '../decorators/permisos.decorator';
 import type { UsuarioAutenticado } from '../interfaces/usuario-autenticado.interface';
 
@@ -17,8 +18,17 @@ export class PermissionsGuard implements CanActivate {
       PERMISOS_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const algunPermisoRequerido = this.reflector.getAllAndOverride<string[]>(
+      ALGUN_PERMISO_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!permisosRequeridos || permisosRequeridos.length === 0) {
+    const requiereTodos =
+      Array.isArray(permisosRequeridos) && permisosRequeridos.length > 0;
+    const requiereAlguno =
+      Array.isArray(algunPermisoRequerido) && algunPermisoRequerido.length > 0;
+
+    if (!requiereTodos && !requiereAlguno) {
       return true;
     }
 
@@ -33,14 +43,26 @@ export class PermissionsGuard implements CanActivate {
       );
     }
 
-    const tieneTodos = permisosRequeridos.every((permiso) =>
-      usuario.permisos.includes(permiso),
-    );
-
-    if (!tieneTodos) {
-      throw new ForbiddenException(
-        `Acceso denegado. Permiso requerido: ${permisosRequeridos.join(', ')}.`,
+    if (requiereTodos) {
+      const tieneTodos = permisosRequeridos.every((permiso) =>
+        usuario.permisos.includes(permiso),
       );
+      if (!tieneTodos) {
+        throw new ForbiddenException(
+          `Acceso denegado. Permiso requerido: ${permisosRequeridos.join(', ')}.`,
+        );
+      }
+    }
+
+    if (requiereAlguno) {
+      const tieneAlguno = algunPermisoRequerido.some((permiso) =>
+        usuario.permisos.includes(permiso),
+      );
+      if (!tieneAlguno) {
+        throw new ForbiddenException(
+          `Acceso denegado. Se requiere al menos uno de los permisos: ${algunPermisoRequerido.join(', ')}.`,
+        );
+      }
     }
 
     return true;

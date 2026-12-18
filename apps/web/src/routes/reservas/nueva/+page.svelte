@@ -32,6 +32,8 @@
     descuentoBs: number;
     totalBs: number;
     adelantoMinimoBs: number;
+    porcentajeAdelantoRequerido: number;
+    codigoPromocion: string | null;
     montoGarantiaBs: number;
     requiereContrato: boolean;
     requiereAprobacionAdmin: boolean;
@@ -114,6 +116,11 @@
   let clientesEncontrados = $state<ClienteBusquedaDto[]>([]);
   let buscandoClientes = $state(false);
   let clienteSeleccionado = $state<ClienteBusquedaDto | null>(null);
+
+  // Cupón promocional opcional (HU-17)
+  let codigoPromocionInput = $state('');
+  let validandoCupon = $state(false);
+  let infoCuponValidado = $state<string | null>(null);
 
   // Pre-cotización y creación
   let cotizando = $state(false);
@@ -338,11 +345,48 @@
       .filter((s) => s.cantidad > 0);
   }
 
+  async function validarCuponEnLinea() {
+    const codigo = codigoPromocionInput.trim().toUpperCase();
+    if (!codigo) {
+      infoCuponValidado = null;
+      return;
+    }
+    validandoCupon = true;
+    errorFormulario = null;
+    infoCuponValidado = null;
+    try {
+      const baseRef = resumenCotizado?.totalBs ?? 0;
+      const res = await api.validarPromocion(
+        codigo,
+        baseRef > 0 ? baseRef : undefined,
+      );
+      codigoPromocionInput = res.promocion.codigoCupon;
+      const etiquetaValor =
+        res.promocion.tipoDescuento === 'PORCENTAJE'
+          ? `${res.promocion.valor}%`
+          : `${res.promocion.valor.toFixed(2)} Bs`;
+      infoCuponValidado = `Cupón "${res.promocion.codigoCupon}" válido (-${etiquetaValor} · disponibles: ${res.promocion.usosDisponibles}/${res.promocion.limiteUsos}). Pulsa Pre-cotizar para ver el total con descuento.`;
+      resumenCotizado = null;
+    } catch (err) {
+      errorFormulario =
+        err instanceof ApiError
+          ? `[HTTP ${err.status}] ${err.message}`
+          : 'No se pudo validar el cupón promocional.';
+    } finally {
+      validandoCupon = false;
+    }
+  }
+
   async function calcularPreCotizacion() {
     cotizando = true;
     errorFormulario = null;
     resumenCotizado = null;
     const servicios = construirServiciosSeleccionados();
+    const codigoPromo = codigoPromocionInput.trim().toUpperCase() || undefined;
+    const clienteCotizarId =
+      esPersonalRecepcionOAdmin && usarModoPresencial && clienteSeleccionado
+        ? clienteSeleccionado.id
+        : $authStore.usuario?.id;
 
     try {
       if (modo === 'COMBO') {
@@ -352,6 +396,8 @@
           fechaFin: aIsoLaPaz(fechaFinLocal),
           esFeriado,
           servicios: servicios.length > 0 ? servicios : undefined,
+          codigoPromocion: codigoPromo,
+          clienteId: clienteCotizarId,
         });
         resumenCotizado = {
           bloquesCount: cot.detallesEspacios.length,
@@ -363,6 +409,8 @@
           descuentoBs: cot.descuentoBs,
           totalBs: cot.totalBs,
           adelantoMinimoBs: cot.adelantoMinimoBs,
+          porcentajeAdelantoRequerido: cot.porcentajeAdelantoRequerido ?? 50,
+          codigoPromocion: cot.codigoPromocion ?? null,
           montoGarantiaBs: cot.montoGarantiaBs,
           requiereContrato: cot.requiereContrato,
           requiereAprobacionAdmin: cot.requiereAprobacionAdmin,
@@ -430,18 +478,37 @@
             esExtensionOrdinaria || cot.esExtensionOrdinaria;
         }
 
-        const totalBs = Number(
+        const subtotalBruto = Number(
           (subtotalEspaciosBs + subtotalServiciosBs).toFixed(2),
         );
+        let descuentoCuponBs = 0;
+        let codigoAplicado: string | null = null;
+        if (codigoPromo) {
+          const valCupon = await api.validarPromocion(codigoPromo, subtotalBruto);
+          descuentoCuponBs = valCupon.descuentoCalculadoBs;
+          codigoAplicado = valCupon.promocion.codigoCupon;
+        }
+        const totalBs = Math.max(
+          0,
+          Number((subtotalBruto - descuentoCuponBs).toFixed(2)),
+        );
+        const strikesRef =
+          esPersonalRecepcionOAdmin && usarModoPresencial && clienteSeleccionado
+            ? (clienteSeleccionado.strikesAcumulados ?? 0)
+            : ($authStore.usuario?.strikesAcumulados ?? 0);
+        const pctAdelanto = strikesRef >= 3 ? 100 : 50;
+
         resumenCotizado = {
           bloquesCount: detallesEspacios.length,
           detallesEspacios,
           detallesServicios,
           subtotalEspaciosBs: Number(subtotalEspaciosBs.toFixed(2)),
           subtotalServiciosBs: Number(subtotalServiciosBs.toFixed(2)),
-          descuentoBs: 0,
+          descuentoBs: descuentoCuponBs,
           totalBs,
-          adelantoMinimoBs: Number((totalBs * 0.5).toFixed(2)),
+          adelantoMinimoBs: Number(((totalBs * pctAdelanto) / 100).toFixed(2)),
+          porcentajeAdelantoRequerido: pctAdelanto,
+          codigoPromocion: codigoAplicado,
           montoGarantiaBs,
           requiereContrato,
           requiereAprobacionAdmin,
@@ -481,6 +548,8 @@
     errorFormulario = null;
 
     const servicios = construirServiciosSeleccionados();
+    const codigoPromocionPayload =
+      codigoPromocionInput.trim().toUpperCase() || undefined;
     const clienteIdPayload =
       esPersonalRecepcionOAdmin && usarModoPresencial && clienteSeleccionado
         ? clienteSeleccionado.id
@@ -498,6 +567,7 @@
             esFeriado,
             servicios: servicios.length > 0 ? servicios : undefined,
             clienteId: clienteIdPayload,
+            codigoPromocion: codigoPromocionPayload,
           },
           token,
         );
@@ -512,6 +582,7 @@
             esFeriado,
             servicios: servicios.length > 0 ? servicios : undefined,
             clienteId: clienteIdPayload,
+            codigoPromocion: codigoPromocionPayload,
           },
           token,
         );
@@ -525,6 +596,7 @@
             esFeriado,
             servicios: servicios.length > 0 ? servicios : undefined,
             clienteId: clienteIdPayload,
+            codigoPromocion: codigoPromocionPayload,
           },
           token,
         );
@@ -537,6 +609,7 @@
             esFeriado,
             servicios: servicios.length > 0 ? servicios : undefined,
             clienteId: clienteIdPayload,
+            codigoPromocion: codigoPromocionPayload,
           },
           token,
         );
@@ -714,7 +787,9 @@
             <strong class="text-base text-slate-900">{reservaCreada.totalBs.toFixed(2)} Bs</strong>
           </div>
           <div>
-            <span class="text-slate-500 block">Adelanto mínimo 50 % (RN-05):</span>
+            <span class="text-slate-500 block">
+              Adelanto mínimo {reservaCreada.porcentajeAdelantoRequerido ?? 50} % (RN-05/08):
+            </span>
             <strong class="text-base text-emerald-800">{reservaCreada.adelantoMinimoBs.toFixed(2)} Bs</strong>
           </div>
           <div>
@@ -745,17 +820,17 @@
         <div class="flex flex-wrap gap-3 pt-1">
           {#if esPersonalRecepcionOAdmin}
             <a
-              href="/recepcion/reservas"
+              href={`/recepcion/caja?reservaId=${reservaCreada.id}`}
               class="px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
             >
-              Ir a Agenda de Recepción / Confirmar
+              Ir a Caja / Cobrar Reserva →
             </a>
           {/if}
           <a
             href="/cliente/reservas"
             class="px-4 py-2 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
           >
-            Ver en Mis Reservas
+            Subir Comprobante QR en Mis Reservas →
           </a>
           <button
             type="button"
@@ -1356,18 +1431,58 @@
         {/if}
       {/if}
 
-      <div class="flex items-center gap-2">
-        <input
-          id="res-feriado"
-          type="checkbox"
-          bind:checked={esFeriado}
-          onchange={() => (resumenCotizado = null)}
-          class="rounded border-slate-300"
-        />
-        <label for="res-feriado" class="text-xs font-medium text-slate-700">
-          Aplicar tarifa de día feriado
-        </label>
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-2">
+          <input
+            id="res-feriado"
+            type="checkbox"
+            bind:checked={esFeriado}
+            onchange={() => (resumenCotizado = null)}
+            class="rounded border-slate-300"
+          />
+          <label for="res-feriado" class="text-xs font-medium text-slate-700">
+            Aplicar tarifa de día feriado
+          </label>
+        </div>
+
+        <!-- CUPÓN PROMOCIONAL OPCIONAL (HU-17) -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label for="res-cupon" class="font-semibold text-slate-700">
+            Código Promocional / Cupón:
+          </label>
+          <input
+            id="res-cupon"
+            type="text"
+            bind:value={codigoPromocionInput}
+            oninput={() => {
+              infoCuponValidado = null;
+              resumenCotizado = null;
+            }}
+            placeholder="Ej. MALLASILLA10"
+            class="px-2.5 py-1.5 border border-slate-300 rounded uppercase w-40"
+          />
+          <button
+            type="button"
+            disabled={validandoCupon || !codigoPromocionInput.trim()}
+            onclick={validarCuponEnLinea}
+            class="px-3 py-1.5 rounded bg-slate-800 text-white font-semibold hover:bg-slate-900 disabled:opacity-40"
+          >
+            {validandoCupon ? 'Validando...' : 'Validar Cupón'}
+          </button>
+        </div>
       </div>
+
+      {#if infoCuponValidado}
+        <div class="p-2.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-medium">
+          {infoCuponValidado}
+        </div>
+      {/if}
+
+      {#if ($authStore.usuario?.strikesAcumulados ?? 0) >= 3 && !usarModoPresencial}
+        <div class="p-3 rounded bg-rose-50 border border-rose-300 text-rose-950 text-xs font-semibold">
+          Aviso RN-08: Tu cuenta registra {$authStore.usuario?.strikesAcumulados} strikes activos. Para confirmar cualquier reserva se exigirá el pago del 100 % por adelantado.
+        </div>
+      {/if}
 
       <!-- SERVICIOS ADICIONALES CON STOCK EN VIVO -->
       <div class="border border-slate-200 rounded-md p-3.5 bg-slate-50 space-y-2.5">
@@ -1481,7 +1596,9 @@
               <strong class="text-sm text-slate-900">{resumenCotizado.totalBs.toFixed(2)} Bs</strong>
             </div>
             <div>
-              <span class="text-slate-500 block">Adelanto 50 %:</span>
+              <span class="text-slate-500 block">
+                Adelanto {resumenCotizado.porcentajeAdelantoRequerido} %:
+              </span>
               <strong class="text-emerald-800">{resumenCotizado.adelantoMinimoBs.toFixed(2)} Bs</strong>
             </div>
             <div>

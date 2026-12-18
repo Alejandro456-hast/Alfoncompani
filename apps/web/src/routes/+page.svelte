@@ -62,6 +62,46 @@
       ),
     ),
   );
+
+  let puedeCaja = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.ABRIR_CAJA,
+          PermisoCodigo.CERRAR_CAJA,
+          PermisoCodigo.VALIDAR_PAGO_QR,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
+
+  let puedeContratos = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.GESTIONAR_CONTRATOS),
+    ),
+  );
+
+  let puedeGarantias = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.GESTIONAR_GARANTIAS,
+          PermisoCodigo.INSPECCIONAR_GARANTIAS,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
+
+  let puedePromociones = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.some((p) =>
+        [
+          PermisoCodigo.GESTIONAR_PROMOCIONES,
+          PermisoCodigo.REGISTRAR_PENALIZACIONES,
+        ].includes(p as PermisoCodigo),
+      ),
+    ),
+  );
 </script>
 
 <section class="bg-white border border-slate-200 rounded-lg p-6 shadow-sm space-y-4">
@@ -120,6 +160,42 @@
         class="px-4 py-2.5 rounded-md border border-cyan-300 bg-cyan-50 text-cyan-900 text-sm font-medium hover:bg-cyan-100"
       >
         Validación y Check-in QR
+      </a>
+    {/if}
+
+    {#if puedeCaja}
+      <a
+        href="/recepcion/caja"
+        class="px-4 py-2.5 rounded-md border border-emerald-400 bg-emerald-50 text-emerald-950 text-sm font-medium hover:bg-emerald-100"
+      >
+        Caja y Pagos QR
+      </a>
+    {/if}
+
+    {#if puedeContratos}
+      <a
+        href="/recepcion/contratos"
+        class="px-4 py-2.5 rounded-md border border-indigo-300 bg-indigo-50 text-indigo-900 text-sm font-medium hover:bg-indigo-100"
+      >
+        Contratos PDF
+      </a>
+    {/if}
+
+    {#if puedeGarantias}
+      <a
+        href="/recepcion/garantias"
+        class="px-4 py-2.5 rounded-md border border-teal-300 bg-teal-50 text-teal-900 text-sm font-medium hover:bg-teal-100"
+      >
+        Garantías e Inspección
+      </a>
+    {/if}
+
+    {#if puedePromociones}
+      <a
+        href="/admin/promociones"
+        class="px-4 py-2.5 rounded-md border border-rose-300 bg-rose-50 text-rose-900 text-sm font-medium hover:bg-rose-100"
+      >
+        Promociones y Strikes
       </a>
     {/if}
 

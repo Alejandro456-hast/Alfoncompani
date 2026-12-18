@@ -376,10 +376,40 @@
               <span>Saldo Pendiente por Cobrar:</span>
               <span>{validacion.resumenFinanciero.saldoPendienteBs.toFixed(2)} Bs</span>
             </div>
-            <div class="flex justify-between pt-1">
+            <div class="flex justify-between pt-1.5 border-t border-emerald-200/70">
               <span>Requiere Contrato Privado:</span>
               <strong>{validacion.requiereContrato ? 'SÍ' : 'NO'}</strong>
             </div>
+            {#if validacion.requiereContrato}
+              <div class="flex justify-between">
+                <span>Estado del Contrato:</span>
+                <strong
+                  class={validacion.contratoResumen?.estadoFirma === 'FIRMADO'
+                    ? 'text-emerald-800'
+                    : 'text-amber-900'}
+                >
+                  {validacion.contratoResumen
+                    ? `${validacion.contratoResumen.estadoFirma} (${validacion.contratoResumen.numeroContrato})`
+                    : 'SIN EMITIR'}
+                </strong>
+              </div>
+            {/if}
+            {#if (validacion.montoGarantiaBs ?? 0) > 0 || validacion.garantiaResumen}
+              <div class="flex justify-between">
+                <span>
+                  Depósito de Garantía ({Number(validacion.montoGarantiaBs ?? 0).toFixed(2)} Bs):
+                </span>
+                <strong
+                  class={validacion.garantiaResumen?.estado === 'RECIBIDA'
+                    ? 'text-emerald-800'
+                    : 'text-amber-900'}
+                >
+                  {validacion.garantiaResumen
+                    ? `${validacion.garantiaResumen.estado} (${Number(validacion.garantiaResumen.montoRecibidoBs).toFixed(2)} Bs)`
+                    : 'PENDIENTE DE RECEPCIÓN'}
+                </strong>
+              </div>
+            {/if}
           </div>
         </div>
 

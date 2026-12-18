@@ -11,6 +11,8 @@ import * as QRCode from 'qrcode';
 import {
   ADELANTO_MINIMO_PORCENTAJE,
   EstadoEspacio,
+  EstadoFirmaContrato,
+  EstadoGarantia,
   EstadoPago,
   EstadoReserva,
   EstadoUsuario,
@@ -32,6 +34,10 @@ import {
 } from '@alfoncompani/shared';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { UsuarioAutenticado } from '../auth/interfaces/usuario-autenticado.interface';
+import {
+  calcularDescuentoCupon,
+  calcularMontoAdelantoMinimo,
+} from '../finanzas/reglas-financieras.util';
 import { CotizadorService } from '../infraestructura/cotizador.service';
 import {
   descomponerEnLaPaz,
@@ -73,6 +79,7 @@ const INCLUDE_RESERVA_COMPLETA = {
       correo: true,
       telefono: true,
       estado: true,
+      strikesAcumulados: true,
     },
   },
   creadoPor: {
@@ -92,6 +99,29 @@ const INCLUDE_RESERVA_COMPLETA = {
       id: true,
       nombre: true,
       montoGarantiaBs: true,
+    },
+  },
+  promocion: {
+    select: {
+      id: true,
+      codigoCupon: true,
+    },
+  },
+  contrato: {
+    select: {
+      id: true,
+      numeroContrato: true,
+      estadoFirma: true,
+      fechaFirma: true,
+    },
+  },
+  garantia: {
+    select: {
+      id: true,
+      montoRecibidoBs: true,
+      montoRetenidoBs: true,
+      estado: true,
+      inspeccionadoPorId: true,
     },
   },
   detalles: {
@@ -363,6 +393,70 @@ export class ReservasService {
           ? null
           : new Date(ahora.getTime() + HOLD_DURACION_MINUTOS * 60_000);
 
+        // 2b. Si incluye código promocional (HU-17), validar con bloqueo FOR UPDATE e incrementar usosActuales atómicamente
+        let promocionIdFinal: number | null = null;
+        let descuentoFinalBs = plan.descuentoBs;
+        let totalFinalBs = plan.totalBs;
+
+        const codigoPromo = dto.codigoPromocion?.trim().toUpperCase();
+        if (codigoPromo && codigoPromo.length > 0) {
+          const filasPromo = await tx.$queryRaw<
+            Array<{
+              id: number;
+              codigo_cupon: string;
+              tipo_descuento: string;
+              valor: Prisma.Decimal;
+              fecha_inicio: Date;
+              fecha_fin: Date;
+              limite_usos: number;
+              usos_actuales: number;
+              activo: boolean;
+            }>
+          >`SELECT id, codigo_cupon, tipo_descuento, valor, fecha_inicio, fecha_fin, limite_usos, usos_actuales, activo FROM promociones WHERE codigo_cupon = ${codigoPromo} FOR UPDATE`;
+
+          const promo = filasPromo[0];
+          if (!promo) {
+            throw new NotFoundException(
+              `El cupón promocional "${codigoPromo}" no existe.`,
+            );
+          }
+          if (!promo.activo) {
+            throw new BadRequestException(
+              `El cupón "${promo.codigo_cupon}" se encuentra inactivo.`,
+            );
+          }
+          const hoyLaPaz = descomponerEnLaPaz(ahora).claveFecha;
+          const iniClave = promo.fecha_inicio.toISOString().slice(0, 10);
+          const finClave = promo.fecha_fin.toISOString().slice(0, 10);
+          if (hoyLaPaz < iniClave || hoyLaPaz > finClave) {
+            throw new BadRequestException(
+              `El cupón "${promo.codigo_cupon}" está fuera de su periodo de vigencia (${iniClave} al ${finClave}).`,
+            );
+          }
+          if (promo.usos_actuales >= promo.limite_usos) {
+            throw new BadRequestException(
+              `El cupón "${promo.codigo_cupon}" ya alcanzó su límite máximo de usos (${promo.limite_usos}).`,
+            );
+          }
+
+          const descuentoCuponBs = calcularDescuentoCupon(
+            plan.totalBs,
+            promo.tipo_descuento,
+            Number(promo.valor),
+          );
+          await tx.promocion.update({
+            where: { id: promo.id },
+            data: { usosActuales: { increment: 1 } },
+          });
+
+          promocionIdFinal = promo.id;
+          descuentoFinalBs = redondearBs(plan.descuentoBs + descuentoCuponBs);
+          totalFinalBs = Math.max(
+            0,
+            redondearBs(plan.totalBs - descuentoCuponBs),
+          );
+        }
+
         // 3. Crear cabecera con código temporal único para obtener ID secuencial sin colisión P2002 bajo concurrencia
         const codigoTemporal = `TMP-${randomUUID().replace(/-/g, '').slice(0, 24)}`;
         const cabecera = await tx.reserva.create({
@@ -370,13 +464,14 @@ export class ReservasService {
             clienteId: clienteIdFinal,
             creadoPorId: actor.id,
             comboId: plan.comboId,
+            promocionId: promocionIdFinal,
             codigoReserva: codigoTemporal,
             estado: estadoInicial,
             expiraHoldEn,
             esExtensionEspecial: plan.esExtensionEspecial,
             subtotalBs: plan.subtotalBs,
-            descuentoBs: plan.descuentoBs,
-            totalBs: plan.totalBs,
+            descuentoBs: descuentoFinalBs,
+            totalBs: totalFinalBs,
           },
         });
 
@@ -799,6 +894,18 @@ export class ReservasService {
       );
     }
 
+    // RN-05 + RN-08: Exigir pagos verificados suficientes (50 % normal o 100 % si strikesAcumulados >= 3)
+    const dtoActual = this.mapearReserva(actual);
+    const adelantoReq = calcularMontoAdelantoMinimo(
+      dtoActual.totalBs,
+      actual.cliente.strikesAcumulados ?? 0,
+    );
+    if (dtoActual.pagadoBs < adelantoReq.montoMinimoBs) {
+      throw new BadRequestException(
+        `No se puede confirmar la reserva ${actual.codigoReserva} sin pago verificado suficiente (RN-05/RN-08): se requiere al menos ${adelantoReq.montoMinimoBs.toFixed(2)} Bs (${adelantoReq.porcentaje} % del total${adelantoReq.restringidoPorStrikes ? ' por restricción de 3+ strikes' : ''}) y solo registra ${dtoActual.pagadoBs.toFixed(2)} Bs verificados.`,
+      );
+    }
+
     const confirmada = await this.prisma.$transaction(async (tx) => {
       await tx.detalleReserva.updateMany({
         where: { reservaId: id },
@@ -912,6 +1019,20 @@ export class ReservasService {
       motivoEstado = `Reserva confirmada, pero fuera de ventana de check-in: se habilita desde 2 horas antes del inicio (${this.formatearFechaHoraLaPaz(ventana.aperturaCheckin)}) hasta las ${this.formatearFechaHoraLaPaz(ventana.ultimoFin)}.`;
     } else if (!ventana.enVentana && ventana.razon === 'DESPUES') {
       motivoEstado = `El horario reservado ya finalizó el ${this.formatearFechaHoraLaPaz(ventana.ultimoFin)} y no admite check-in.`;
+    } else if (
+      dto.requiereContrato &&
+      (!reserva.contrato ||
+        reserva.contrato.estadoFirma !== EstadoFirmaContrato.FIRMADO)
+    ) {
+      motivoEstado =
+        'Check-in bloqueado (RN-06): falta emitir y firmar el Contrato Privado en recepción antes del ingreso.';
+    } else if (
+      dto.requiereContrato &&
+      dto.montoGarantiaBs > 0 &&
+      (!reserva.garantia ||
+        reserva.garantia.estado !== EstadoGarantia.RECIBIDA)
+    ) {
+      motivoEstado = `Check-in bloqueado (RN-06): falta registrar la recepción del depósito de garantía (${dto.montoGarantiaBs.toFixed(2)} Bs) antes del ingreso.`;
     } else {
       puedeHacerCheckin = true;
     }
@@ -926,6 +1047,9 @@ export class ReservasService {
       checkinEn: dto.checkinEn,
       esExtensionEspecial: dto.esExtensionEspecial,
       requiereContrato: dto.requiereContrato,
+      montoGarantiaBs: dto.montoGarantiaBs,
+      contratoResumen: dto.contratoResumen ?? null,
+      garantiaResumen: dto.garantiaResumen ?? null,
       cliente: dto.cliente,
       detalles: dto.detalles,
       servicios: dto.servicios,
@@ -981,6 +1105,30 @@ export class ReservasService {
       throw new BadRequestException(
         `No se puede realizar el check-in de la reserva ${actual.codigoReserva} porque su horario ya finalizó el ${this.formatearFechaHoraLaPaz(ventana.ultimoFin)}.`,
       );
+    }
+
+    // RN-06: Si la reserva requiere contrato y garantía (Salón, Cocina Principal, Combo o >00:30),
+    // exigir Contrato Privado FIRMADO y Depósito de Garantía RECIBIDA antes de pasar a EN_CURSO.
+    const dtoCheckin = this.mapearReserva(actual);
+    if (dtoCheckin.requiereContrato) {
+      if (
+        !actual.contrato ||
+        actual.contrato.estadoFirma !== EstadoFirmaContrato.FIRMADO
+      ) {
+        throw new BadRequestException(
+          `Check-in bloqueado por Regla RN-06: la reserva ${actual.codigoReserva} exige que el Contrato Privado esté generado y FIRMADO antes de autorizar el ingreso.`,
+        );
+      }
+
+      if (
+        dtoCheckin.montoGarantiaBs > 0 &&
+        (!actual.garantia ||
+          actual.garantia.estado !== EstadoGarantia.RECIBIDA)
+      ) {
+        throw new BadRequestException(
+          `Check-in bloqueado por Regla RN-06: falta registrar la recepción del depósito de garantía (${dtoCheckin.montoGarantiaBs.toFixed(2)} Bs) para la reserva ${actual.codigoReserva}.`,
+        );
+      }
     }
 
     const enCurso = await this.prisma.$transaction(async (tx) => {
@@ -1494,12 +1642,7 @@ export class ReservasService {
         base === 800
       ) {
         const tarifaAplicada = Number(d.tarifaAplicadaBs);
-        const infoIni = descomponerEnLaPaz(d.fechaInicio);
-        if (
-          r.esExtensionEspecial ||
-          tarifaAplicada >= 3000 ||
-          (tarifaAplicada >= 2500 && infoIni.minutosDelDia >= 17 * 60)
-        ) {
+        if (r.esExtensionEspecial || tarifaAplicada >= 3000) {
           garantiaItem = 1000;
         } else if (tarifaAplicada >= 2500) {
           garantiaItem = 800;
@@ -1527,9 +1670,11 @@ export class ReservasService {
     }, 0);
     const pagadoBs = Math.max(0, redondearBs(pagadoBruto));
     const saldoPendienteBs = Math.max(0, redondearBs(totalBs - pagadoBs));
-    const adelantoMinimoBs = redondearBs(
-      (totalBs * ADELANTO_MINIMO_PORCENTAJE) / 100,
+    const adelantoCalc = calcularMontoAdelantoMinimo(
+      totalBs,
+      r.cliente.strikesAcumulados ?? 0,
     );
+    const adelantoMinimoBs = adelantoCalc.montoMinimoBs;
 
     const requiereContrato =
       r.comboId !== null ||
@@ -1549,8 +1694,8 @@ export class ReservasService {
       fechaFin: d.fechaFin.toISOString(),
       fechaFinConBuffer: d.fechaFinConBuffer.toISOString(),
       estadoBloque: d.estadoBloque,
-      tarifaAplicadaBs: Number(d.tarifaAplicadaBs),
-      subtotalBs: Number(d.subtotalBs),
+      tarifaAplicadaBs: redondearBs(Number(d.tarifaAplicadaBs)),
+      subtotalBs: redondearBs(Number(d.subtotalBs)),
     }));
 
     const servicios: ReservaServicioDto[] = r.servicios.map((s) => {
@@ -1578,6 +1723,8 @@ export class ReservasService {
       aprobadoPorNombre: r.aprobadoPor?.nombreCompleto ?? null,
       comboId: r.comboId,
       comboNombre: r.combo?.nombre ?? null,
+      promocionId: r.promocionId ?? null,
+      codigoPromocion: r.promocion?.codigoCupon ?? null,
       estado: r.estado,
       expiraHoldEn: r.expiraHoldEn ? r.expiraHoldEn.toISOString() : null,
       esExtensionEspecial: r.esExtensionEspecial,
@@ -1587,10 +1734,30 @@ export class ReservasService {
       totalBs,
       pagadoBs,
       saldoPendienteBs,
+      porcentajeAdelantoRequerido: adelantoCalc.porcentaje,
       adelantoMinimoBs,
       montoGarantiaBs,
       checkinEn: r.checkinEn ? r.checkinEn.toISOString() : null,
       creadoEn: r.creadoEn.toISOString(),
+      contratoResumen: r.contrato
+        ? {
+            id: r.contrato.id,
+            numeroContrato: r.contrato.numeroContrato,
+            estadoFirma: r.contrato.estadoFirma,
+            fechaFirma: r.contrato.fechaFirma
+              ? r.contrato.fechaFirma.toISOString()
+              : null,
+          }
+        : null,
+      garantiaResumen: r.garantia
+        ? {
+            id: r.garantia.id,
+            montoRecibidoBs: redondearBs(Number(r.garantia.montoRecibidoBs)),
+            montoRetenidoBs: redondearBs(Number(r.garantia.montoRetenidoBs)),
+            estado: r.garantia.estado,
+            inspeccionada: r.garantia.inspeccionadoPorId !== null,
+          }
+        : null,
       detalles,
       servicios,
     };

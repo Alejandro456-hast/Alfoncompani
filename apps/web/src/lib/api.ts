@@ -3,14 +3,20 @@ import type {
   AuthResponseDto,
   BloqueoMantenimientoDto,
   ClienteBusquedaDto,
+  ContratoDto,
+  DepositoGarantiaDto,
   DisponibilidadEspacioDiaDto,
   DisponibilidadServicioDto,
   EspacioDto,
   EstadoEspacio,
+  InstruccionesQrReservaDto,
   ListaPaginadaDto,
   ModalidadTarifa,
+  PagoDto,
   PaqueteComboDto,
   PaseQrDto,
+  PenalizacionDto,
+  PromocionDto,
   RegistroAuditoriaDto,
   ReservaDto,
   RespuestaMutacionBloqueoDto,
@@ -18,8 +24,10 @@ import type {
   ServicioAdicionalDto,
   TarifaDto,
   TipoEspacioDto,
+  TurnoCajaDto,
   UbicacionEspacio,
   UsuarioSesionDto,
+  ValidacionPromocionDto,
   ValidacionQrRecepcionDto,
 } from '@alfoncompani/shared';
 
@@ -41,7 +49,11 @@ async function solicitar<T>(
   token?: string | null,
 ): Promise<T> {
   const headers = new Headers(opciones.headers);
-  if (opciones.body && !headers.has('Content-Type')) {
+  if (
+    opciones.body &&
+    !(opciones.body instanceof FormData) &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
@@ -80,6 +92,36 @@ async function solicitar<T>(
   }
 
   return cuerpo as T;
+}
+
+async function solicitarBlob(ruta: string, token: string): Promise<Blob> {
+  let respuesta: Response;
+  try {
+    respuesta = await fetch(`${BASE_URL}${ruta}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      'No se pudo conectar con el servidor API para descargar el archivo.',
+    );
+  }
+
+  if (!respuesta.ok) {
+    const esJson = respuesta.headers
+      .get('content-type')
+      ?.includes('application/json');
+    const cuerpo = esJson ? await respuesta.json() : null;
+    let mensaje = `Error HTTP ${respuesta.status}`;
+    if (cuerpo && typeof cuerpo === 'object' && 'message' in cuerpo) {
+      const msg = (cuerpo as { message: unknown }).message;
+      mensaje = Array.isArray(msg) ? msg.join(' ') : String(msg);
+    }
+    throw new ApiError(respuesta.status, mensaje);
+  }
+
+  return respuesta.blob();
 }
 
 export interface RolConPermisos {
@@ -300,6 +342,8 @@ export const api = {
     fechaFin: string;
     esFeriado?: boolean;
     servicios?: Array<{ servicioId: number; cantidad: number }>;
+    codigoPromocion?: string;
+    clienteId?: number;
   }) {
     return solicitar<ResultadoCotizacionDto>('/tarifas/cotizar', {
       method: 'POST',
@@ -491,6 +535,7 @@ export const api = {
       esFeriado?: boolean;
       servicios?: Array<{ servicioId: number; cantidad: number }>;
       clienteId?: number;
+      codigoPromocion?: string;
     },
     token: string,
   ) {
@@ -601,6 +646,359 @@ export const api = {
     return solicitar<ReservaDto>(
       `/reservas/qr/${encodeURIComponent(tokenQr.trim())}/checkin`,
       { method: 'POST' },
+      token,
+    );
+  },
+
+  // =========================================================================
+  // Contratos Privados PDF (Sprint 4: HU-13 — RN-06)
+  // =========================================================================
+
+  generarContrato(
+    reservaId: number,
+    datos: { horaCierrePactada?: string; clausulasEspeciales?: string },
+    token: string,
+  ) {
+    return solicitar<ContratoDto>(
+      `/contratos/generar/${reservaId}`,
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarContratos(
+    token: string,
+    filtros?: { estadoFirma?: string; q?: string },
+  ) {
+    const params = new URLSearchParams();
+    if (filtros?.estadoFirma) params.set('estadoFirma', filtros.estadoFirma);
+    if (filtros?.q?.trim()) params.set('q', filtros.q.trim());
+    const qs = params.toString();
+    return solicitar<ContratoDto[]>(
+      `/contratos${qs ? `?${qs}` : ''}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  obtenerContratoPorReserva(reservaId: number, token: string) {
+    return solicitar<ContratoDto>(
+      `/contratos/reserva/${reservaId}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  descargarContratoPdfBlob(contratoId: number, token: string) {
+    return solicitarBlob(`/contratos/${contratoId}/pdf`, token);
+  },
+
+  firmarContrato(
+    contratoId: number,
+    clausulasEspeciales: string | undefined,
+    token: string,
+  ) {
+    return solicitar<ContratoDto>(
+      `/contratos/${contratoId}/firmar`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(
+          clausulasEspeciales ? { clausulasEspeciales } : {},
+        ),
+      },
+      token,
+    );
+  },
+
+  // =========================================================================
+  // Turnos de Caja y Arqueo (Sprint 4: HU-15 — RN-07)
+  // =========================================================================
+
+  abrirTurnoCaja(montoInicialBs: number, token: string) {
+    return solicitar<TurnoCajaDto>(
+      '/caja/abrir',
+      { method: 'POST', body: JSON.stringify({ montoInicialBs }) },
+      token,
+    );
+  },
+
+  consultarTurnoActual(token: string) {
+    return solicitar<{ abierto: boolean; turno: TurnoCajaDto | null }>(
+      '/caja/turno-actual',
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  cerrarTurnoCaja(
+    datos: { montoContadoBs: number; observaciones?: string },
+    token: string,
+  ) {
+    return solicitar<TurnoCajaDto>(
+      '/caja/cerrar',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarTurnosCaja(token: string) {
+    return solicitar<TurnoCajaDto[]>('/caja/turnos', { method: 'GET' }, token);
+  },
+
+  // =========================================================================
+  // Pagos QR y Cobros Presenciales (Sprint 4: HU-14 — RN-05 / RN-07 / RN-08)
+  // =========================================================================
+
+  obtenerInstruccionesQr(reservaId: number, token: string) {
+    return solicitar<InstruccionesQrReservaDto>(
+      `/pagos/qr-instrucciones/${reservaId}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  subirComprobanteQr(
+    datos: {
+      reservaId: number;
+      montoBs: number;
+      referencia: string;
+      archivo: File;
+    },
+    token: string,
+  ) {
+    const fd = new FormData();
+    fd.set('reservaId', String(datos.reservaId));
+    fd.set('montoBs', String(datos.montoBs));
+    fd.set('referencia', datos.referencia);
+    fd.set('archivo', datos.archivo);
+    return solicitar<PagoDto>(
+      '/pagos/qr-comprobante',
+      { method: 'POST', body: fd },
+      token,
+    );
+  },
+
+  listarPagosPendientesQr(token: string) {
+    return solicitar<PagoDto[]>(
+      '/pagos/pendientes-qr',
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  validarPagoQr(
+    pagoId: number,
+    datos: { aprobar: boolean; motivo?: string },
+    token: string,
+  ) {
+    return solicitar<{
+      pago: PagoDto;
+      reservaConfirmadaAutomaticamente: boolean;
+      estadoReservaActual: string;
+    }>(
+      `/pagos/${pagoId}/validar`,
+      { method: 'PATCH', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  registrarPagoPresencial(
+    datos: {
+      reservaId: number;
+      metodo: string;
+      montoBs: number;
+      tipoPago?: string;
+      referencia?: string;
+    },
+    token: string,
+  ) {
+    return solicitar<{
+      pago: PagoDto;
+      reservaConfirmadaAutomaticamente: boolean;
+      estadoReservaActual: string;
+    }>(
+      '/pagos/presencial',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarPagosPorReserva(reservaId: number, token: string) {
+    return solicitar<PagoDto[]>(
+      `/pagos/reserva/${reservaId}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  descargarComprobantePagoBlob(pagoId: number, token: string) {
+    return solicitarBlob(`/pagos/${pagoId}/comprobante`, token);
+  },
+
+  // =========================================================================
+  // Depósitos de Garantía e Inspección (Sprint 4: HU-16 — RN-06 / RN-07)
+  // =========================================================================
+
+  registrarGarantia(
+    datos: {
+      reservaId: number;
+      montoRecibidoBs: number;
+      metodo: string;
+      observacion?: string;
+    },
+    token: string,
+  ) {
+    return solicitar<DepositoGarantiaDto>(
+      '/garantias',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarGarantias(token: string, estado?: string) {
+    const qs = estado ? `?estado=${encodeURIComponent(estado)}` : '';
+    return solicitar<DepositoGarantiaDto[]>(
+      `/garantias${qs}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  inspeccionarGarantia(
+    garantiaId: number,
+    datos: {
+      observaciones: string;
+      huboDanos: boolean;
+      montoDescontadoBs?: number;
+    },
+    token: string,
+  ) {
+    return solicitar<DepositoGarantiaDto>(
+      `/garantias/${garantiaId}/inspeccion`,
+      { method: 'PATCH', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  liquidarGarantia(
+    garantiaId: number,
+    datos: {
+      montoRetenidoBs: number;
+      metodoDevolucion: string;
+      observacion?: string;
+    },
+    token: string,
+  ) {
+    return solicitar<DepositoGarantiaDto>(
+      `/garantias/${garantiaId}/liquidar`,
+      { method: 'PATCH', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  // =========================================================================
+  // Promociones / Cupones y Penalizaciones / Strikes (Sprint 4: HU-17 — RN-08)
+  // =========================================================================
+
+  listarPromociones(incluirInactivas = false) {
+    return solicitar<PromocionDto[]>(
+      `/promociones${incluirInactivas ? '?incluirInactivas=true' : ''}`,
+      { method: 'GET' },
+    );
+  },
+
+  validarPromocion(codigoCupon: string, montoBaseBs?: number) {
+    return solicitar<ValidacionPromocionDto>('/promociones/validar', {
+      method: 'POST',
+      body: JSON.stringify({ codigoCupon, montoBaseBs }),
+    });
+  },
+
+  crearPromocion(
+    datos: {
+      codigoCupon: string;
+      descripcion?: string;
+      tipoDescuento: string;
+      valor: number;
+      fechaInicio: string;
+      fechaFin: string;
+      limiteUsos: number;
+      activo?: boolean;
+    },
+    token: string,
+  ) {
+    return solicitar<PromocionDto>(
+      '/promociones',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  actualizarPromocion(
+    id: number,
+    datos: Partial<{
+      codigoCupon: string;
+      descripcion: string;
+      tipoDescuento: string;
+      valor: number;
+      fechaInicio: string;
+      fechaFin: string;
+      limiteUsos: number;
+      activo: boolean;
+    }>,
+    token: string,
+  ) {
+    return solicitar<PromocionDto>(
+      `/promociones/${id}`,
+      { method: 'PATCH', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarMisPenalizaciones(token: string) {
+    return solicitar<PenalizacionDto[]>(
+      '/penalizaciones/mias',
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  listarPenalizaciones(token: string, soloPendientes = false) {
+    return solicitar<PenalizacionDto[]>(
+      `/penalizaciones${soloPendientes ? '?soloPendientes=true' : ''}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  registrarPenalizacion(
+    datos: {
+      reservaId: number;
+      motivo: string;
+      puntosStrike?: number;
+      multaBs?: number;
+      observacion?: string;
+    },
+    token: string,
+  ) {
+    return solicitar<PenalizacionDto>(
+      '/penalizaciones',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  resolverPenalizacion(
+    id: number,
+    observacion: string | undefined,
+    token: string,
+  ) {
+    return solicitar<PenalizacionDto>(
+      `/penalizaciones/${id}/resolver`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(observacion ? { observacion } : {}),
+      },
       token,
     );
   },

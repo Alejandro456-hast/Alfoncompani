@@ -7,8 +7,10 @@ import type { Prisma } from '@prisma/client';
 import {
   ADELANTO_MINIMO_PORCENTAJE,
   EstadoEspacio,
+  MAX_STRIKES_SIN_RESTRICCION,
   MONEDA,
   ModalidadTarifa,
+  TipoDescuento,
   UbicacionEspacio,
   ZONA_HORARIA,
   type DetalleCotizacionEspacioDto,
@@ -113,23 +115,116 @@ export class CotizadorService {
       dto.servicios ?? [],
     );
 
-    if (tieneEspacio) {
-      return this.cotizarPorEspacio(
-        dto.espacioId!,
-        inicio,
-        fin,
-        esFeriado,
-        serviciosExtra,
+    const resultadoBase = tieneEspacio
+      ? await this.cotizarPorEspacio(
+          dto.espacioId!,
+          inicio,
+          fin,
+          esFeriado,
+          serviciosExtra,
+        )
+      : await this.cotizarPorCombo(
+          dto.comboId!,
+          inicio,
+          fin,
+          esFeriado,
+          serviciosExtra,
+        );
+
+    return this.aplicarPromocionYStrikesEnCotizacion(
+      resultadoBase,
+      dto.codigoPromocion,
+      dto.clienteId,
+    );
+  }
+
+  private async aplicarPromocionYStrikesEnCotizacion(
+    base: ResultadoCotizacionDto,
+    codigoPromocionRaw?: string,
+    clienteId?: number,
+  ): Promise<ResultadoCotizacionDto> {
+    let totalBs = base.totalBs;
+    let descuentoBs = base.descuentoBs;
+    let descuentoPromocionBs = 0;
+    let codigoPromocion: string | null = null;
+    const observaciones = [...base.observaciones];
+
+    const codigoLimpio = codigoPromocionRaw?.trim().toUpperCase();
+    if (codigoLimpio && codigoLimpio.length > 0) {
+      const promo = await this.prisma.promocion.findUnique({
+        where: { codigoCupon: codigoLimpio },
+      });
+      if (!promo) {
+        throw new NotFoundException(
+          `El cupón promocional "${codigoLimpio}" no existe.`,
+        );
+      }
+      if (!promo.activo) {
+        throw new BadRequestException(
+          `El cupón "${promo.codigoCupon}" se encuentra inactivo.`,
+        );
+      }
+      const hoyLaPaz = descomponerEnLaPaz(new Date()).claveFecha;
+      const iniClave = promo.fechaInicio.toISOString().slice(0, 10);
+      const finClave = promo.fechaFin.toISOString().slice(0, 10);
+      if (hoyLaPaz < iniClave || hoyLaPaz > finClave) {
+        throw new BadRequestException(
+          `El cupón "${promo.codigoCupon}" está fuera de su rango de vigencia (${iniClave} al ${finClave}).`,
+        );
+      }
+      if (promo.usosActuales >= promo.limiteUsos) {
+        throw new BadRequestException(
+          `El cupón "${promo.codigoCupon}" ya agotó su límite máximo de usos (${promo.limiteUsos}).`,
+        );
+      }
+
+      const valor = Number(promo.valor);
+      if (promo.tipoDescuento === TipoDescuento.PORCENTAJE) {
+        descuentoPromocionBs = Math.min(
+          totalBs,
+          redondearBs((totalBs * valor) / 100),
+        );
+      } else {
+        descuentoPromocionBs = Math.min(totalBs, redondearBs(valor));
+      }
+
+      descuentoBs = redondearBs(descuentoBs + descuentoPromocionBs);
+      totalBs = Math.max(0, redondearBs(totalBs - descuentoPromocionBs));
+      codigoPromocion = promo.codigoCupon;
+      observaciones.push(
+        `Cupón promocional "${promo.codigoCupon}" aplicado: -${descuentoPromocionBs.toFixed(2)} Bs.`,
       );
     }
 
-    return this.cotizarPorCombo(
-      dto.comboId!,
-      inicio,
-      fin,
-      esFeriado,
-      serviciosExtra,
-    );
+    let porcentajeAdelanto: number = ADELANTO_MINIMO_PORCENTAJE;
+    if (clienteId !== undefined && clienteId !== null) {
+      const cliente = await this.prisma.usuario.findUnique({
+        where: { id: clienteId },
+        select: { strikesAcumulados: true },
+      });
+      if (
+        cliente &&
+        cliente.strikesAcumulados >= MAX_STRIKES_SIN_RESTRICCION
+      ) {
+        porcentajeAdelanto = 100;
+        observaciones.push(
+          `Restricción RN-08 activa (${cliente.strikesAcumulados} strikes): requiere pago del 100 % por adelantado para confirmar.`,
+        );
+      }
+    }
+
+    const adelantoMinimoBs = redondearBs((totalBs * porcentajeAdelanto) / 100);
+
+    return {
+      ...base,
+      descuentoBs,
+      totalBs,
+      adelantoMinimoBs,
+      porcentajeAdelantoRequerido: porcentajeAdelanto,
+      codigoPromocion,
+      descuentoPromocionBs,
+      observaciones,
+    };
   }
 
   private async cotizarPorEspacio(

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -8,7 +8,9 @@ import {
   IsDateString,
   IsInt,
   IsOptional,
+  IsString,
   Max,
+  MaxLength,
   Min,
   Validate,
   ValidateIf,
@@ -222,4 +224,17 @@ export class CrearReservaDto {
   @IsInt({ message: 'clienteId debe ser un número entero.' })
   @Min(1, { message: 'clienteId debe ser mayor a 0.' })
   clienteId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Código de cupón promocional opcional (HU-17)',
+    example: 'MALLASILLA10',
+    maxLength: 40,
+  })
+  @IsOptional()
+  @IsString({ message: 'codigoPromocion debe ser texto.' })
+  @MaxLength(40)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  codigoPromocion?: string;
 }

@@ -7,6 +7,8 @@ import { AuditoriaInterceptor } from './auditoria/auditoria.interceptor';
 import { AuditoriaModule } from './auditoria/auditoria.module';
 import { AuthModule } from './auth/auth.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { ContratosModule } from './contratos/contratos.module';
+import { FinanzasModule } from './finanzas/finanzas.module';
 import { InfraestructuraModule } from './infraestructura/infraestructura.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ReservasModule } from './reservas/reservas.module';
@@ -38,6 +40,8 @@ import { SaludController } from './salud.controller';
     AuthModule,
     InfraestructuraModule,
     ReservasModule,
+    ContratosModule,
+    FinanzasModule,
   ],
   controllers: [SaludController],
   providers: [

@@ -4,25 +4,41 @@
   import { authStore } from '$lib/stores/auth';
   import {
     PermisoCodigo,
+    type InstruccionesQrReservaDto,
+    type PagoDto,
     type PaseQrDto,
+    type PenalizacionDto,
     type ReservaDto,
   } from '@alfoncompani/shared';
 
   let reservas = $state<ReservaDto[]>([]);
+  let misPenalizaciones = $state<PenalizacionDto[]>([]);
   let cargando = $state(false);
   let mensajeExito = $state<string | null>(null);
   let mensajeError = $state<string | null>(null);
 
-  // Estado del modal/panel de Pase Digital QR
+  // Pase Digital QR
   let paseActivo = $state<PaseQrDto | null>(null);
   let cargandoPaseId = $state<number | null>(null);
   let copiadoToken = $state(false);
 
-  // Cancelación con motivo opcional
+  // Panel de Pago por QR + Historial de pagos de la reserva seleccionada
+  let instruccionesQrActivas = $state<InstruccionesQrReservaDto | null>(null);
+  let pagosReservaActiva = $state<PagoDto[]>([]);
+  let montoQrInput = $state<number>(0);
+  let referenciaQrInput = $state('');
+  let archivoComprobante = $state<File | null>(null);
+  let subiendoPagoQr = $state(false);
+  let cargandoPanelPagoId = $state<number | null>(null);
+
+  // Contratos PDF
+  let procesandoContratoId = $state<number | null>(null);
+
+  // Cancelación
   let cancelandoId = $state<number | null>(null);
   let motivosCancelacion = $state<Record<number, string>>({});
 
-  // Reloj en vivo para reservas en HOLD
+  // Reloj en vivo para HOLD
   let ahoraMs = $state<number>(Date.now());
   let intervaloReloj: ReturnType<typeof setInterval> | null = null;
 
@@ -32,6 +48,18 @@
         PermisoCodigo.VER_RESERVAS_PROPIAS,
       ),
     ),
+  );
+
+  let puedeRegistrarPago = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.REGISTRAR_PAGO),
+    ),
+  );
+
+  let strikesActivosTotales = $derived(
+    misPenalizaciones
+      .filter((p) => !p.resuelta)
+      .reduce((acc, p) => acc + p.puntosStrike, 0),
   );
 
   function formatearFechaHora(iso: string): string {
@@ -68,6 +96,7 @@
         return 'bg-slate-200 text-slate-800 border-slate-300';
       case 'CANCELADA':
       case 'EXPIRADA':
+      case 'NO_SHOW':
         return 'bg-rose-50 text-rose-800 border-rose-200';
       default:
         return 'bg-slate-100 text-slate-800 border-slate-300';
@@ -80,7 +109,12 @@
     cargando = true;
     mensajeError = null;
     try {
-      reservas = await api.listarMisReservas(token);
+      const [resData, penData] = await Promise.all([
+        api.listarMisReservas(token),
+        api.listarMisPenalizaciones(token),
+      ]);
+      reservas = resData;
+      misPenalizaciones = penData;
     } catch (err) {
       mensajeError =
         err instanceof ApiError
@@ -88,6 +122,101 @@
           : 'No se pudieron cargar tus reservas.';
     } finally {
       cargando = false;
+    }
+  }
+
+  async function abrirPanelPagoQr(reserva: ReservaDto) {
+    const token = $authStore.token;
+    if (!token) return;
+    cargandoPanelPagoId = reserva.id;
+    mensajeError = null;
+    try {
+      const [instr, pagos] = await Promise.all([
+        api.obtenerInstruccionesQr(reserva.id, token),
+        api.listarPagosPorReserva(reserva.id, token),
+      ]);
+      instruccionesQrActivas = instr;
+      pagosReservaActiva = pagos;
+      montoQrInput =
+        instr.faltaParaConfirmarBs > 0
+          ? instr.faltaParaConfirmarBs
+          : instr.saldoTotalPendienteBs;
+      referenciaQrInput = '';
+      archivoComprobante = null;
+    } catch (err) {
+      mensajeError =
+        err instanceof ApiError
+          ? `[HTTP ${err.status}] ${err.message}`
+          : 'No se pudieron cargar las instrucciones de pago QR.';
+    } finally {
+      cargandoPanelPagoId = null;
+    }
+  }
+
+  async function enviarComprobanteQr(event: SubmitEvent) {
+    event.preventDefault();
+    const token = $authStore.token;
+    if (!token || !instruccionesQrActivas || subiendoPagoQr) return;
+    if (!archivoComprobante) {
+      mensajeError =
+        'Selecciona una imagen (PNG, JPG, WEBP) o PDF con tu comprobante de pago QR.';
+      return;
+    }
+
+    subiendoPagoQr = true;
+    mensajeExito = null;
+    mensajeError = null;
+    try {
+      const pago = await api.subirComprobanteQr(
+        {
+          reservaId: instruccionesQrActivas.reservaId,
+          montoBs: Number(montoQrInput),
+          referencia: referenciaQrInput.trim(),
+          archivo: archivoComprobante,
+        },
+        token,
+      );
+      mensajeExito = `Comprobante QR enviado (${pago.montoBs.toFixed(2)} Bs · Ref. ${pago.referencia}). Recepción verificará tu abono para habilitar el Pase QR.`;
+      const resActual = reservas.find(
+        (r) => r.id === instruccionesQrActivas!.reservaId,
+      );
+      await cargarMisReservas();
+      if (resActual) {
+        await abrirPanelPagoQr(resActual);
+      }
+    } catch (err) {
+      mensajeError =
+        err instanceof ApiError
+          ? `[HTTP ${err.status}] ${err.message}`
+          : 'Error al subir el comprobante QR.';
+    } finally {
+      subiendoPagoQr = false;
+    }
+  }
+
+  async function generarODescargarContratoPdf(res: ReservaDto) {
+    const token = $authStore.token;
+    if (!token || procesandoContratoId !== null) return;
+    procesandoContratoId = res.id;
+    mensajeError = null;
+    try {
+      let contratoId = res.contratoResumen?.id;
+      if (!contratoId) {
+        const generado = await api.generarContrato(res.id, {}, token);
+        contratoId = generado.id;
+        await cargarMisReservas();
+      }
+      const blob = await api.descargarContratoPdfBlob(contratoId, token);
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      mensajeError =
+        err instanceof ApiError
+          ? `[HTTP ${err.status}] ${err.message}`
+          : 'No se pudo generar o descargar el Contrato Privado en PDF.';
+    } finally {
+      procesandoContratoId = null;
     }
   }
 
@@ -131,6 +260,9 @@
       if (paseActivo?.reservaId === reserva.id) {
         paseActivo = null;
       }
+      if (instruccionesQrActivas?.reservaId === reserva.id) {
+        instruccionesQrActivas = null;
+      }
       await cargarMisReservas();
     } catch (err) {
       mensajeError =
@@ -160,11 +292,11 @@
   <header class="flex flex-wrap items-center justify-between gap-3">
     <div class="space-y-1">
       <h1 class="text-xl sm:text-2xl font-bold text-slate-900">
-        Mis Reservas y Pase Digital QR
+        Mis Reservas, Pagos QR, Contratos PDF y Pase Digital
       </h1>
       <p class="text-xs text-slate-600">
-        Gestiona tus reservas activas, revisa el tiempo restante de <code>HOLD</code> y descarga tu
-        Pase Digital QR cuando tu reserva esté confirmada.
+        Sube tu comprobante de pago por QR para confirmar tus reservas en <code>HOLD</code>,
+        descarga tu Contrato Privado en PDF y obtén tu Pase Digital QR de ingreso.
       </p>
     </div>
 
@@ -192,14 +324,205 @@
     </div>
   {:else}
     {#if mensajeExito}
-      <div class="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+      <div class="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
         {mensajeExito}
       </div>
     {/if}
     {#if mensajeError}
-      <div class="p-3 rounded-md bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
+      <div role="alert" class="p-3 rounded-md bg-red-50 border border-red-200 text-red-900 text-xs font-semibold">
         {mensajeError}
       </div>
+    {/if}
+
+    <!-- ALERTA DE STRIKES / PENALIZACIONES PROPIAS (RN-08) -->
+    {#if misPenalizaciones.length > 0}
+      <section
+        class="rounded-lg border p-4 text-xs space-y-2 {strikesActivosTotales >= 3
+          ? 'bg-rose-50 border-rose-400 text-rose-950'
+          : 'bg-amber-50 border-amber-300 text-amber-950'}"
+      >
+        <div class="font-bold text-sm">
+          {#if strikesActivosTotales >= 3}
+            Restricción RN-08 Activa ({strikesActivosTotales} strikes no resueltos): Tus reservas exigen pago del 100 % por adelantado.
+          {:else}
+            Historial de Penalizaciones (Strikes activos: {strikesActivosTotales} / 3)
+          {/if}
+        </div>
+        <ul class="space-y-1">
+          {#each misPenalizaciones as pen (pen.id)}
+            <li>
+              Reserva <code>{pen.codigoReserva}</code> · <strong>{pen.motivo}</strong> (+{pen.puntosStrike}
+              strike{pen.multaBs > 0 ? ` · Multa ${pen.multaBs.toFixed(2)} Bs` : ''}) —
+              <span class="font-semibold">{pen.resuelta ? 'RESUELTA' : 'ACTIVA'}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <!-- PANEL DE PAGO POR QR Y SUBIDA DE COMPROBANTE (HU-14) -->
+    {#if instruccionesQrActivas}
+      <section class="rounded-xl border-2 border-indigo-700 bg-white p-5 shadow-md space-y-4 text-xs">
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+          <div>
+            <span class="px-2.5 py-0.5 rounded bg-indigo-700 text-white font-bold">
+              PAGO POR QR Y ENVÍO DE COMPROBANTE
+            </span>
+            <h2 class="text-base font-bold text-slate-900 mt-1">
+              Reserva <code>{instruccionesQrActivas.codigoReserva}</code> ({instruccionesQrActivas.estadoReserva})
+            </h2>
+            <p class="text-slate-600">
+              {instruccionesQrActivas.bancoSimulado} · Titular: {instruccionesQrActivas.titularCuenta}
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick={() => (instruccionesQrActivas = null)}
+            class="px-3 py-1 rounded border border-slate-300 font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Cerrar Panel Pagos
+          </button>
+        </div>
+
+        {#if instruccionesQrActivas.restringidoPorStrikes}
+          <div class="p-3 rounded bg-rose-50 border border-rose-300 text-rose-950 font-bold">
+            Atención (RN-08): Por contar con {instruccionesQrActivas.strikesCliente} strikes activos, se requiere abonar el 100 % ({instruccionesQrActivas.adelantoMinimoRequeridoBs.toFixed(2)} Bs) para confirmar esta reserva.
+          </div>
+        {/if}
+
+        <div class="grid md:grid-cols-12 gap-5 items-start">
+          <div class="md:col-span-4 flex flex-col items-center gap-2 bg-slate-50 p-4 rounded-lg border border-slate-200">
+            <img
+              src={instruccionesQrActivas.qrPagoDataUrl}
+              alt={`QR de pago para ${instruccionesQrActivas.codigoReserva}`}
+              class="w-44 h-44 rounded bg-white border border-slate-200"
+            />
+            <div class="text-center space-y-0.5">
+              <div class="font-bold text-slate-900">
+                Glosa: <code>{instruccionesQrActivas.glosaSugerida}</code>
+              </div>
+              <div class="text-slate-600">
+                Adelanto requerido ({instruccionesQrActivas.porcentajeAdelantoRequerido} %):
+                <strong class="text-emerald-800">
+                  {instruccionesQrActivas.adelantoMinimoRequeridoBs.toFixed(2)} Bs
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="md:col-span-8 space-y-4">
+            <div class="grid grid-cols-3 gap-2 p-3 rounded bg-slate-50 border border-slate-200">
+              <div>
+                <span class="text-slate-500 block">Total Reserva:</span>
+                <strong>{instruccionesQrActivas.totalBs.toFixed(2)} Bs</strong>
+              </div>
+              <div>
+                <span class="text-slate-500 block">Verificado / En revisión:</span>
+                <strong class="text-emerald-800">
+                  {instruccionesQrActivas.pagadoVerificadoBs.toFixed(2)} Bs
+                </strong>
+                {#if instruccionesQrActivas.pagadoPendienteBs > 0}
+                  <span class="text-amber-800">
+                    (+{instruccionesQrActivas.pagadoPendienteBs.toFixed(2)} Bs pend.)
+                  </span>
+                {/if}
+              </div>
+              <div>
+                <span class="text-slate-500 block">Saldo pendiente:</span>
+                <strong>{instruccionesQrActivas.saldoTotalPendienteBs.toFixed(2)} Bs</strong>
+              </div>
+            </div>
+
+            {#if puedeRegistrarPago && instruccionesQrActivas.saldoTotalPendienteBs > 0}
+              <form onsubmit={enviarComprobanteQr} class="p-3.5 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-3">
+                <div class="font-bold text-slate-900">
+                  Subir Comprobante de Pago QR (PNG, JPG, WEBP o PDF · máx. 5 MB)
+                </div>
+                <div class="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label for="qr-monto" class="block font-semibold mb-1">Monto abonado (Bs)</label>
+                    <input
+                      id="qr-monto"
+                      type="number"
+                      min="0.01"
+                      max={instruccionesQrActivas.saldoTotalPendienteBs}
+                      step="0.01"
+                      bind:value={montoQrInput}
+                      required
+                      class="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label for="qr-ref" class="block font-semibold mb-1">
+                      N° de operación / referencia bancaria
+                    </label>
+                    <input
+                      id="qr-ref"
+                      type="text"
+                      bind:value={referenciaQrInput}
+                      required
+                      placeholder="Ej. BNB-9843120"
+                      class="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label for="qr-file" class="block font-semibold mb-1">
+                    Archivo del comprobante
+                  </label>
+                  <input
+                    id="qr-file"
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"
+                    required
+                    onchange={(e) => {
+                      const files = (e.currentTarget as HTMLInputElement).files;
+                      archivoComprobante = files && files.length > 0 ? files[0] : null;
+                    }}
+                    class="w-full text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={subiendoPagoQr}
+                  class="px-4 py-2 rounded bg-indigo-700 text-white font-bold hover:bg-indigo-800 disabled:opacity-50"
+                >
+                  {subiendoPagoQr ? 'Enviando comprobante...' : 'Enviar Comprobante para Validación'}
+                </button>
+              </form>
+            {/if}
+
+            {#if pagosReservaActiva.length > 0}
+              <div class="space-y-1.5">
+                <div class="font-bold text-slate-900">
+                  Historial de pagos de esta reserva ({pagosReservaActiva.length}):
+                </div>
+                <ul class="space-y-1">
+                  {#each pagosReservaActiva as pg (pg.id)}
+                    <li class="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-slate-50 border border-slate-200">
+                      <span>
+                        <strong>{pg.metodo}</strong> · {pg.montoBs.toFixed(2)} Bs
+                        {#if pg.referencia}
+                          (Ref: <code>{pg.referencia}</code>)
+                        {/if}
+                      </span>
+                      <span
+                        class="px-2 py-0.5 rounded font-bold {pg.estado === 'VERIFICADO'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : pg.estado === 'PENDIENTE'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-rose-100 text-rose-900'}"
+                      >
+                        {pg.estado}
+                      </span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        </div>
+      </section>
     {/if}
 
     <!-- PANEL / MODAL DE PASE DIGITAL QR (HU-12) -->
@@ -274,7 +597,7 @@
                 {#each paseActivo.detalles as d}
                   <li>
                     <strong>{d.espacioNombre}</strong>: {formatearFechaHora(d.fechaInicio)} →
-                    {formatearFechaHora(d.fechaFin)}
+                    {formatearFechaHora(d.fechaFin)} ({Number(d.subtotalBs).toFixed(2)} Bs)
                   </li>
                 {/each}
               </ul>
@@ -282,10 +605,12 @@
 
             {#if paseActivo.servicios.length > 0}
               <div class="space-y-1">
-                <div class="font-bold text-slate-900">Equipamiento adicional incluido:</div>
-                <ul class="list-disc list-inside text-slate-700">
-                  {#each paseActivo.servicios as s}
-                    <li>{s.servicioNombre} × {s.cantidad}</li>
+                <div class="font-bold text-slate-900">Servicios adicionales:</div>
+                <ul class="list-disc list-inside text-slate-700 space-y-0.5">
+                  {#each paseActivo.servicios as srv}
+                    <li>
+                      {srv.servicioNombre} × {srv.cantidad} ({Number(srv.subtotalBs).toFixed(2)} Bs)
+                    </li>
                   {/each}
                 </ul>
               </div>
@@ -348,6 +673,21 @@
                       Combo: {res.comboNombre}
                     </span>
                   {/if}
+                  {#if res.codigoPromocion}
+                    <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-semibold">
+                      Cupón: {res.codigoPromocion}
+                    </span>
+                  {/if}
+                  {#if res.contratoResumen}
+                    <span class="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-900 border border-indigo-200">
+                      Contrato: {res.contratoResumen.estadoFirma}
+                    </span>
+                  {/if}
+                  {#if res.garantiaResumen}
+                    <span class="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200">
+                      Garantía: {res.garantiaResumen.estado}
+                    </span>
+                  {/if}
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5">
                   Registrada: {formatearFechaHora(res.creadoEn)}
@@ -368,30 +708,61 @@
                     <strong>{det.espacioNombre}</strong> ({det.espacioUbicacion}):
                     {formatearFechaHora(det.fechaInicio)} → {formatearFechaHora(det.fechaFin)}
                   </span>
-                  <span class="font-semibold">{det.subtotalBs.toFixed(2)} Bs</span>
+                  <span class="font-semibold">{Number(det.subtotalBs).toFixed(2)} Bs</span>
                 </div>
               {/each}
             </div>
 
             {#if res.servicios.length > 0}
-              <div class="text-xs text-slate-600">
+              <div class="text-xs text-slate-700 bg-slate-50/70 px-3 py-1.5 rounded border border-slate-200">
                 <strong>Servicios adicionales:</strong>
                 {#each res.servicios as srv, i}
-                  {i > 0 ? ' · ' : ' '}{srv.servicioNombre} × {srv.cantidad} ({srv.subtotalBs.toFixed(2)} Bs)
+                  {i > 0 ? ' · ' : ' '}{srv.servicioNombre} × {srv.cantidad} ({Number(srv.subtotalBs).toFixed(2)} Bs)
                 {/each}
               </div>
             {/if}
 
             <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
-              <div class="flex flex-wrap gap-4">
+              <div class="flex flex-wrap gap-3">
                 <span>Total: <strong class="text-slate-900">{res.totalBs.toFixed(2)} Bs</strong></span>
-                <span>Adelanto 50 %: <strong class="text-emerald-800">{res.adelantoMinimoBs.toFixed(2)} Bs</strong></span>
+                <span>
+                  Adelanto {res.porcentajeAdelantoRequerido ?? 50} %:
+                  <strong class="text-emerald-800">{res.adelantoMinimoBs.toFixed(2)} Bs</strong>
+                </span>
+                <span>Pagado: <strong class="text-emerald-700">{res.pagadoBs.toFixed(2)} Bs</strong></span>
                 <span>Saldo: <strong>{res.saldoPendienteBs.toFixed(2)} Bs</strong></span>
                 <span>Garantía: <strong class="text-amber-900">{res.montoGarantiaBs.toFixed(2)} Bs</strong></span>
-                <span>Contrato: <strong>{res.requiereContrato ? 'Sí' : 'No'}</strong></span>
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
+                {#if ['HOLD', 'CONFIRMADA', 'EN_CURSO'].includes(res.estado)}
+                  <button
+                    type="button"
+                    disabled={cargandoPanelPagoId === res.id}
+                    onclick={() => abrirPanelPagoQr(res)}
+                    class="px-3 py-1.5 rounded bg-indigo-700 text-white font-semibold hover:bg-indigo-800 disabled:opacity-50"
+                  >
+                    {cargandoPanelPagoId === res.id
+                      ? 'Abriendo...'
+                      : res.saldoPendienteBs > 0
+                        ? 'Pagar por QR / Subir Comprobante'
+                        : 'Ver Pagos'}
+                  </button>
+                {/if}
+
+                {#if res.requiereContrato && !['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(res.estado)}
+                  <button
+                    type="button"
+                    disabled={procesandoContratoId === res.id}
+                    onclick={() => generarODescargarContratoPdf(res)}
+                    class="px-3 py-1.5 rounded border border-indigo-700 text-indigo-900 bg-indigo-50 font-semibold hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    {procesandoContratoId === res.id
+                      ? 'Generando PDF...'
+                      : 'Contrato Privado PDF'}
+                  </button>
+                {/if}
+
                 {#if res.estado === 'CONFIRMADA' || res.estado === 'EN_CURSO'}
                   <button
                     type="button"
@@ -412,7 +783,7 @@
                     oninput={(e) => {
                       motivosCancelacion[res.id] = (e.currentTarget as HTMLInputElement).value;
                     }}
-                    class="px-2.5 py-1 border border-slate-300 rounded text-xs w-40"
+                    class="px-2.5 py-1 border border-slate-300 rounded text-xs w-36"
                   />
                   <button
                     type="button"
