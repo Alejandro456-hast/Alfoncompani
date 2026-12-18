@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuditoriaInterceptor } from './auditoria/auditoria.interceptor';
 import { AuditoriaModule } from './auditoria/auditoria.module';
@@ -8,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { InfraestructuraModule } from './infraestructura/infraestructura.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ReservasModule } from './reservas/reservas.module';
 import { SaludController } from './salud.controller';
 
 @Module({
@@ -15,6 +17,7 @@ import { SaludController } from './salud.controller';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    ScheduleModule.forRoot(),
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -34,6 +37,7 @@ import { SaludController } from './salud.controller';
     AuditoriaModule,
     AuthModule,
     InfraestructuraModule,
+    ReservasModule,
   ],
   controllers: [SaludController],
   providers: [

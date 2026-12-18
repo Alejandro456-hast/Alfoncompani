@@ -346,6 +346,26 @@ describe('CotizadorService (Pruebas Unitarias — HU-06)', () => {
     expect(extEspecial.requiereAprobacionAdmin).toBe(true);
     expect(extEspecial.requiereContrato).toBe(true);
     expect(extEspecial.montoGarantiaBs).toBe(1000);
+
+    // Viernes 19:00 (07:00 PM) a Sábado 02:00 AM -> Bloque nocturno cubre 19:00-00:30 (3200 Bs) + 1.5h EXTRA_0030 (900 Bs) = 4100 Bs
+    const viernes19a02 = await service.cotizar({
+      espacioId: 1,
+      fechaInicio: '2026-12-18T19:00:00-04:00',
+      fechaFin: '2026-12-19T02:00:00-04:00',
+    });
+    expect(viernes19a02.totalBs).toBe(4100);
+    expect(viernes19a02.requiereAprobacionAdmin).toBe(true);
+    expect(viernes19a02.montoGarantiaBs).toBe(1000);
+
+    // Viernes 19:00 (07:00 PM) a 00:30 AM (5.5h >= 4h mín.) -> Bloque nocturno 3200 Bs directo sin requerir aprobación admin
+    const viernes19a0030 = await service.cotizar({
+      espacioId: 1,
+      fechaInicio: '2026-12-18T19:00:00-04:00',
+      fechaFin: '2026-12-19T00:30:00-04:00',
+    });
+    expect(viernes19a0030.totalBs).toBe(3200);
+    expect(viernes19a0030.requiereAprobacionAdmin).toBe(false);
+    expect(viernes19a0030.esExtensionOrdinaria).toBe(true);
   });
 
   it('cotiza Paquete Combo aplicando el 10 % de descuento, garantía 1000 Bs y requiereContrato=true', async () => {

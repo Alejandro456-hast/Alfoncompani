@@ -2,13 +2,17 @@ import { PUBLIC_API_URL } from '$env/static/public';
 import type {
   AuthResponseDto,
   BloqueoMantenimientoDto,
+  ClienteBusquedaDto,
+  DisponibilidadEspacioDiaDto,
   DisponibilidadServicioDto,
   EspacioDto,
   EstadoEspacio,
   ListaPaginadaDto,
   ModalidadTarifa,
   PaqueteComboDto,
+  PaseQrDto,
   RegistroAuditoriaDto,
+  ReservaDto,
   RespuestaMutacionBloqueoDto,
   ResultadoCotizacionDto,
   ServicioAdicionalDto,
@@ -16,6 +20,7 @@ import type {
   TipoEspacioDto,
   UbicacionEspacio,
   UsuarioSesionDto,
+  ValidacionQrRecepcionDto,
 } from '@alfoncompani/shared';
 
 const BASE_URL = PUBLIC_API_URL || 'http://localhost:3000/api';
@@ -439,6 +444,163 @@ export const api = {
     return solicitar<RespuestaMutacionBloqueoDto>(
       `/bloqueos/${id}/desactivar`,
       { method: 'PATCH' },
+      token,
+    );
+  },
+
+  // =========================================================================
+  // Reservas, Disponibilidad, Excepción >00:30 y Pase QR (Sprint 3: HU-09 a HU-12)
+  // =========================================================================
+
+  consultarDisponibilidadReservas(fecha: string, espacioId?: number) {
+    const params = new URLSearchParams({ fecha });
+    if (espacioId !== undefined) {
+      params.set('espacioId', String(espacioId));
+    }
+    return solicitar<DisponibilidadEspacioDiaDto[]>(
+      `/reservas/disponibilidad?${params.toString()}`,
+      { method: 'GET' },
+    );
+  },
+
+  buscarClientesReserva(token: string, q?: string) {
+    const params = new URLSearchParams();
+    if (q && q.trim().length > 0) {
+      params.set('q', q.trim());
+    }
+    const qs = params.toString();
+    return solicitar<ClienteBusquedaDto[]>(
+      `/reservas/clientes-busqueda${qs ? `?${qs}` : ''}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  crearReserva(
+    datos: {
+      espacioId?: number;
+      comboId?: number;
+      fechaInicio?: string;
+      fechaFin?: string;
+      semanas?: number;
+      bloques?: Array<{
+        espacioId: number;
+        fechaInicio: string;
+        fechaFin: string;
+      }>;
+      esFeriado?: boolean;
+      servicios?: Array<{ servicioId: number; cantidad: number }>;
+      clienteId?: number;
+    },
+    token: string,
+  ) {
+    return solicitar<ReservaDto>(
+      '/reservas',
+      { method: 'POST', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  listarMisReservas(token: string) {
+    return solicitar<ReservaDto[]>('/reservas/mias', { method: 'GET' }, token);
+  },
+
+  listarTodasReservas(
+    token: string,
+    filtros?: {
+      fecha?: string;
+      estado?: string;
+      espacioId?: number;
+      codigoReserva?: string;
+    },
+  ) {
+    const params = new URLSearchParams();
+    if (filtros?.fecha) params.set('fecha', filtros.fecha);
+    if (filtros?.estado) params.set('estado', filtros.estado);
+    if (filtros?.espacioId)
+      params.set('espacioId', String(filtros.espacioId));
+    if (filtros?.codigoReserva && filtros.codigoReserva.trim()) {
+      params.set('codigoReserva', filtros.codigoReserva.trim());
+    }
+    const qs = params.toString();
+    return solicitar<ReservaDto[]>(
+      `/reservas${qs ? `?${qs}` : ''}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  obtenerReserva(id: number, token: string) {
+    return solicitar<ReservaDto>(`/reservas/${id}`, { method: 'GET' }, token);
+  },
+
+  cancelarReserva(id: number, motivo: string | undefined, token: string) {
+    return solicitar<ReservaDto>(
+      `/reservas/${id}/cancelar`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(motivo ? { motivo } : {}),
+      },
+      token,
+    );
+  },
+
+  listarExtensionesPendientes(token: string) {
+    return solicitar<ReservaDto[]>(
+      '/reservas/extensiones-pendientes',
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  aprobarExtensionReserva(
+    id: number,
+    datos: { recargoExtraBs?: number; notaAcuerdo?: string },
+    token: string,
+  ) {
+    return solicitar<ReservaDto>(
+      `/reservas/${id}/aprobar-extension`,
+      { method: 'PATCH', body: JSON.stringify(datos) },
+      token,
+    );
+  },
+
+  rechazarExtensionReserva(id: number, motivo: string, token: string) {
+    return solicitar<ReservaDto>(
+      `/reservas/${id}/rechazar-extension`,
+      { method: 'PATCH', body: JSON.stringify({ motivo }) },
+      token,
+    );
+  },
+
+  confirmarReservaPuente(id: number, token: string) {
+    return solicitar<ReservaDto>(
+      `/reservas/${id}/confirmar`,
+      { method: 'PATCH' },
+      token,
+    );
+  },
+
+  obtenerPaseQr(id: number, token: string) {
+    return solicitar<PaseQrDto>(
+      `/reservas/${id}/pase-qr`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  validarTokenQrRecepcion(tokenQr: string, token: string) {
+    return solicitar<ValidacionQrRecepcionDto>(
+      `/reservas/qr/${encodeURIComponent(tokenQr.trim())}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  registrarCheckinQr(tokenQr: string, token: string) {
+    return solicitar<ReservaDto>(
+      `/reservas/qr/${encodeURIComponent(tokenQr.trim())}/checkin`,
+      { method: 'POST' },
       token,
     );
   },

@@ -28,6 +28,40 @@
           )),
     ),
   );
+
+  let puedeReservar = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.CREAR_RESERVA),
+    ),
+  );
+
+  let puedeMisReservas = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(
+        PermisoCodigo.VER_RESERVAS_PROPIAS,
+      ),
+    ),
+  );
+
+  let puedeRecepcion = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.VER_TODAS_RESERVAS),
+    ),
+  );
+
+  let puedeCheckin = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.REALIZAR_CHECKIN),
+    ),
+  );
+
+  let puedeExtensiones = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(
+        PermisoCodigo.APROBAR_EXTENSION_0030,
+      ),
+    ),
+  );
 </script>
 
 <section class="bg-white border border-slate-200 rounded-lg p-6 shadow-sm space-y-4">
@@ -52,6 +86,51 @@
     >
       Explorar Espacios y Cotizador
     </a>
+
+    {#if !$authStore.usuario || puedeReservar}
+      <a
+        href="/reservas/nueva"
+        class="px-4 py-2.5 rounded-md bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+      >
+        Calendario y Nueva Reserva
+      </a>
+    {/if}
+
+    {#if puedeMisReservas}
+      <a
+        href="/cliente/reservas"
+        class="px-4 py-2.5 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-900 text-sm font-medium hover:bg-emerald-100"
+      >
+        Mis Reservas y Pase QR
+      </a>
+    {/if}
+
+    {#if puedeRecepcion}
+      <a
+        href="/recepcion/reservas"
+        class="px-4 py-2.5 rounded-md border border-sky-300 bg-sky-50 text-sky-900 text-sm font-medium hover:bg-sky-100"
+      >
+        Agenda de Recepción
+      </a>
+    {/if}
+
+    {#if puedeCheckin}
+      <a
+        href="/recepcion/checkin"
+        class="px-4 py-2.5 rounded-md border border-cyan-300 bg-cyan-50 text-cyan-900 text-sm font-medium hover:bg-cyan-100"
+      >
+        Validación y Check-in QR
+      </a>
+    {/if}
+
+    {#if puedeExtensiones}
+      <a
+        href="/admin/extensiones"
+        class="px-4 py-2.5 rounded-md border border-purple-300 bg-purple-50 text-purple-900 text-sm font-medium hover:bg-purple-100"
+      >
+        Extensiones &gt;00:30
+      </a>
+    {/if}
 
     {#if puedeInfra}
       <a

@@ -224,3 +224,145 @@ export interface RespuestaMutacionBloqueoDto {
   tieneConflictos: boolean;
   conflictosReservas: ConflictoReservaBloqueoDto[];
 }
+
+// =========================================================================
+// DOMINIO 3: RESERVAS, DISPONIBILIDAD, EXTENSIÓN >00:30 Y PASE QR (SPRINT 3)
+// =========================================================================
+
+export interface BloqueOcupadoDisponibilidadDto {
+  detalleReservaId: number;
+  estadoBloque: string;
+  fechaInicio: string;
+  fechaFin: string;
+  fechaFinConBuffer: string;
+  expiraHoldEn: string | null;
+}
+
+export interface BloqueoDisponibilidadDto {
+  id: number;
+  motivo: string;
+  fechaInicio: string;
+  fechaFin: string;
+}
+
+export interface DisponibilidadEspacioDiaDto {
+  fecha: string; // YYYY-MM-DD en America/La_Paz
+  zonaHoraria: 'America/La_Paz';
+  espacioId: number;
+  nombre: string;
+  ubicacion: string;
+  tipoEspacioNombre: string;
+  estadoEspacio: string;
+  capacidad: number;
+  duracionMinimaMin: number;
+  tiempoBufferMin: number;
+  permiteExtension0030: boolean;
+  requiereContrato: boolean;
+  horarioOperativo: {
+    apertura: string;
+    cierreOrdinario: string;
+    cierreExtensionOrdinaria: string | null;
+  };
+  bloquesOcupados: BloqueOcupadoDisponibilidadDto[];
+  bloqueosMantenimiento: BloqueoDisponibilidadDto[];
+}
+
+export interface ClienteBusquedaDto {
+  id: number;
+  ciNit: string;
+  nombreCompleto: string;
+  correo: string;
+  telefono: string;
+  estado: string;
+}
+
+export interface DetalleReservaDto {
+  id: number;
+  reservaId: number;
+  espacioId: number;
+  espacioNombre: string;
+  espacioUbicacion: string;
+  tiempoBufferMin: number;
+  fechaInicio: string;
+  fechaFin: string;
+  fechaFinConBuffer: string;
+  estadoBloque: string;
+  tarifaAplicadaBs: number;
+  subtotalBs: number;
+}
+
+export interface ReservaServicioDto {
+  id: number;
+  reservaId: number;
+  servicioId: number;
+  servicioNombre: string;
+  cantidad: number;
+  precioHistoricoBs: number;
+  subtotalBs: number;
+  estadoDevolucion: string;
+}
+
+export interface ReservaDto {
+  id: number;
+  codigoReserva: string;
+  clienteId: number;
+  cliente: ClienteBusquedaDto;
+  creadoPorId: number;
+  creadoPorNombre?: string;
+  aprobadoPorId: number | null;
+  aprobadoPorNombre?: string | null;
+  comboId: number | null;
+  comboNombre?: string | null;
+  estado: string;
+  expiraHoldEn: string | null;
+  esExtensionEspecial: boolean;
+  requiereContrato: boolean;
+  subtotalBs: number;
+  descuentoBs: number;
+  totalBs: number;
+  pagadoBs: number;
+  saldoPendienteBs: number;
+  adelantoMinimoBs: number;
+  montoGarantiaBs: number;
+  checkinEn: string | null;
+  creadoEn: string;
+  detalles: DetalleReservaDto[];
+  servicios: ReservaServicioDto[];
+}
+
+export interface PaseQrDto {
+  reservaId: number;
+  codigoReserva: string;
+  tokenQr: string;
+  qrDataUrl: string;
+  estado: string;
+  checkinEn: string | null;
+  cliente: ClienteBusquedaDto;
+  detalles: DetalleReservaDto[];
+  servicios: ReservaServicioDto[];
+  totalBs: number;
+  pagadoBs: number;
+  saldoPendienteBs: number;
+}
+
+export interface ValidacionQrRecepcionDto {
+  reservaId: number;
+  codigoReserva: string;
+  tokenQr: string;
+  estado: string;
+  puedeHacerCheckin: boolean;
+  motivoEstado: string;
+  checkinEn: string | null;
+  esExtensionEspecial: boolean;
+  requiereContrato: boolean;
+  cliente: ClienteBusquedaDto;
+  detalles: DetalleReservaDto[];
+  servicios: ReservaServicioDto[];
+  resumenFinanciero: {
+    subtotalBs: number;
+    descuentoBs: number;
+    totalBs: number;
+    pagadoBs: number;
+    saldoPendienteBs: number;
+  };
+}

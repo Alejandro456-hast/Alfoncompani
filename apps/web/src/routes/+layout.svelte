@@ -34,6 +34,40 @@
           )),
     ),
   );
+
+  let puedeCrearReserva = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.CREAR_RESERVA),
+    ),
+  );
+
+  let puedeVerReservasPropias = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(
+        PermisoCodigo.VER_RESERVAS_PROPIAS,
+      ),
+    ),
+  );
+
+  let puedeVerTodasReservas = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.VER_TODAS_RESERVAS),
+    ),
+  );
+
+  let puedeRealizarCheckin = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(PermisoCodigo.REALIZAR_CHECKIN),
+    ),
+  );
+
+  let puedeAprobarExtension = $derived(
+    Boolean(
+      $authStore.usuario?.permisos?.includes(
+        PermisoCodigo.APROBAR_EXTENSION_0030,
+      ),
+    ),
+  );
 </script>
 
 <div class="min-h-screen flex flex-col">
@@ -42,10 +76,50 @@
       <a href="/" class="font-semibold tracking-tight text-base">
         AlfonCompani <span class="text-xs font-normal text-emerald-400">Mallasilla · La Paz</span>
       </a>
-      <nav class="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+      <nav class="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
         <a href="/espacios" class="hover:text-emerald-400 transition-colors font-medium">
           Espacios y Cotizador
         </a>
+        {#if !$authStore.usuario || puedeCrearReserva}
+          <a
+            href="/reservas/nueva"
+            class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-medium transition-colors"
+          >
+            Reservar
+          </a>
+        {/if}
+        {#if puedeVerReservasPropias}
+          <a
+            href="/cliente/reservas"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 transition-colors"
+          >
+            Mis Reservas
+          </a>
+        {/if}
+        {#if puedeVerTodasReservas}
+          <a
+            href="/recepcion/reservas"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 transition-colors"
+          >
+            Recepción
+          </a>
+        {/if}
+        {#if puedeRealizarCheckin}
+          <a
+            href="/recepcion/checkin"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 transition-colors"
+          >
+            Check-in QR
+          </a>
+        {/if}
+        {#if puedeAprobarExtension}
+          <a
+            href="/admin/extensiones"
+            class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 transition-colors"
+          >
+            Extensiones &gt;00:30
+          </a>
+        {/if}
         {#if puedeGestionarInfra}
           <a
             href="/admin/infraestructura"

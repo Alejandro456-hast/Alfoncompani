@@ -629,7 +629,7 @@ export class CotizadorService {
 
       // Caso B1: Tarifa de jornada amplia (ej. Cocina Principal 08:00-00:30 = 450 Bs)
       if (amplitudVentana > 600 && startMin >= bInicio && ordEnd <= bFin) {
-        if (ordMin >= espacio.duracionMinimaMin) {
+        if (ordMin > 0) {
           candidatos.push({
             modalidad: ModalidadTarifa.BLOQUE_6H,
             tarifaReferenciaBs: precioBloque,
@@ -644,15 +644,19 @@ export class CotizadorService {
         continue;
       }
 
-      // Caso B2: Bloque estándar de 6 horas exactas (360 min) dentro de [bInicio, bFin]
-      if (ordMin === 360 && startMin >= bInicio && ordEnd <= bFin) {
+      // Caso B2: Bloque de hasta 6 horas ordinarias (<= 360 min) dentro de [bInicio, bFin].
+      // Permite iniciar p. ej. a las 19:00 o 20:00 en viernes–domingo cubriendo hasta las 00:30 con el bloque nocturno
+      // (y sumando EXTRA_0030 si continúa después de las 00:30), respetando siempre duracionMinimaMin total del espacio.
+      if (ordMin > 0 && ordMin <= 360 && startMin >= bInicio && ordEnd <= bFin) {
+        const etiquetaBloque =
+          ordMin === 360
+            ? `Bloque 6h (${etiquetaRango}) = ${precioBloque.toFixed(2)} Bs`
+            : `Bloque hasta 6h (${etiquetaRango}) = ${precioBloque.toFixed(2)} Bs`;
         candidatos.push({
           modalidad: ModalidadTarifa.BLOQUE_6H,
           tarifaReferenciaBs: precioBloque,
           subtotalBs: redondearBs(precioBloque),
-          desglose: [
-            `Bloque 6h (${etiquetaRango}) = ${precioBloque.toFixed(2)} Bs`,
-          ],
+          desglose: [etiquetaBloque],
           esBloqueNocturno: esNocturno,
           esBloqueDiurno: esDiurno,
         });

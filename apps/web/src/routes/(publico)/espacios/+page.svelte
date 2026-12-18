@@ -11,18 +11,34 @@
 
   const DIAS_NOMBRE = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
+  function obtenerFechaMananaLaPaz(): string {
+    const manana = new Date(Date.now() + 24 * 60 * 60_000);
+    const partes = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/La_Paz',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(manana);
+    const y = partes.find((p) => p.type === 'year')?.value ?? '2026';
+    const m = partes.find((p) => p.type === 'month')?.value ?? '12';
+    const d = partes.find((p) => p.type === 'day')?.value ?? '21';
+    return `${y}-${m}-${d}`;
+  }
+
+  const mananaLaPaz = obtenerFechaMananaLaPaz();
+
   let espacios = $state<EspacioDto[]>([]);
   let combos = $state<PaqueteComboDto[]>([]);
   let servicios = $state<ServicioAdicionalDto[]>([]);
   let cargandoCatalogo = $state(true);
   let errorCatalogo = $state<string | null>(null);
 
-  // Estado del Cotizador Interactivo
+  // Estado del Cotizador Interactivo (inicializado mañana a las 10:00 en America/La_Paz)
   let modoCotizar = $state<'ESPACIO' | 'COMBO'>('ESPACIO');
   let espacioSeleccionadoId = $state<number>(1);
   let comboSeleccionadoId = $state<number>(1);
-  let fechaInicioLocal = $state('2026-12-21T10:00');
-  let fechaFinLocal = $state('2026-12-21T16:00');
+  let fechaInicioLocal = $state(`${mananaLaPaz}T10:00`);
+  let fechaFinLocal = $state(`${mananaLaPaz}T16:00`);
   let esFeriado = $state(false);
   let cantidadesServicios = $state<Record<number, number>>({});
 
@@ -60,11 +76,11 @@
     errorCotizacion = null;
 
     if (espacio.duracionMinimaMin >= 240) {
-      fechaInicioLocal = '2026-12-21T10:00';
-      fechaFinLocal = '2026-12-21T16:00';
+      fechaInicioLocal = `${mananaLaPaz}T10:00`;
+      fechaFinLocal = `${mananaLaPaz}T16:00`;
     } else {
-      fechaInicioLocal = '2026-12-21T10:00';
-      fechaFinLocal = '2026-12-21T12:00';
+      fechaInicioLocal = `${mananaLaPaz}T10:00`;
+      fechaFinLocal = `${mananaLaPaz}T12:00`;
     }
 
     document
@@ -75,8 +91,8 @@
   function precargarComboEnCotizador(combo: PaqueteComboDto) {
     modoCotizar = 'COMBO';
     comboSeleccionadoId = combo.id;
-    fechaInicioLocal = '2026-12-19T10:00';
-    fechaFinLocal = '2026-12-19T16:00';
+    fechaInicioLocal = `${mananaLaPaz}T10:00`;
+    fechaFinLocal = `${mananaLaPaz}T16:00`;
     resultadoCotizacion = null;
     errorCotizacion = null;
 
@@ -260,16 +276,28 @@
               {/if}
             </div>
 
-            <button
-              type="button"
-              disabled={esp.estado !== 'DISPONIBLE'}
-              onclick={() => precargarEspacioEnCotizador(esp)}
-              class="w-full py-2 px-3 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
-            >
-              {esp.estado === 'DISPONIBLE'
-                ? `Cotizar ${esp.nombre}`
-                : `No disponible (${esp.estado})`}
-            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={esp.estado !== 'DISPONIBLE'}
+                onclick={() => precargarEspacioEnCotizador(esp)}
+                class="w-full py-2 px-3 rounded-md border border-slate-300 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+              >
+                {esp.estado === 'DISPONIBLE' ? 'Cotizar' : esp.estado}
+              </button>
+              {#if esp.estado === 'DISPONIBLE'}
+                <a
+                  href={`/reservas/nueva?espacioId=${esp.id}`}
+                  class="w-full py-2 px-3 rounded-md bg-emerald-700 text-white text-xs font-semibold text-center hover:bg-emerald-800"
+                >
+                  Reservar ahora
+                </a>
+              {:else}
+                <span class="w-full py-2 px-3 rounded-md bg-slate-200 text-slate-500 text-xs font-medium text-center cursor-not-allowed">
+                  No disponible
+                </span>
+              {/if}
+            </div>
           </article>
         {/each}
       </div>
@@ -323,16 +351,28 @@
               {/if}
             </div>
 
-            <button
-              type="button"
-              disabled={esp.estado !== 'DISPONIBLE'}
-              onclick={() => precargarEspacioEnCotizador(esp)}
-              class="w-full py-1.5 px-3 rounded-md border border-slate-300 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
-            >
-              {esp.estado === 'DISPONIBLE'
-                ? 'Cotizar horario'
-                : `No disponible (${esp.estado})`}
-            </button>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={esp.estado !== 'DISPONIBLE'}
+                onclick={() => precargarEspacioEnCotizador(esp)}
+                class="w-full py-1.5 px-2 rounded-md border border-slate-300 text-slate-800 text-xs font-medium hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+              >
+                Cotizar
+              </button>
+              {#if esp.estado === 'DISPONIBLE'}
+                <a
+                  href={`/reservas/nueva?espacioId=${esp.id}`}
+                  class="w-full py-1.5 px-2 rounded-md bg-slate-900 text-white text-xs font-semibold text-center hover:bg-slate-800"
+                >
+                  Reservar
+                </a>
+              {:else}
+                <span class="w-full py-1.5 px-2 rounded-md bg-slate-100 text-slate-400 text-xs text-center">
+                  Cerrado
+                </span>
+              {/if}
+            </div>
           </article>
         {/each}
       </div>
@@ -385,13 +425,21 @@
                 {/each}
               </ul>
 
-              <button
-                type="button"
-                onclick={() => precargarComboEnCotizador(combo)}
-                class="px-4 py-2 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
-              >
-                Cotizar este Paquete Combo
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onclick={() => precargarComboEnCotizador(combo)}
+                  class="px-4 py-2 rounded-md border border-emerald-700 text-emerald-900 bg-white text-xs font-semibold hover:bg-emerald-100"
+                >
+                  Cotizar Paquete Combo
+                </button>
+                <a
+                  href={`/reservas/nueva?modo=COMBO&comboId=${combo.id}`}
+                  class="px-4 py-2 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                >
+                  Reservar este Combo
+                </a>
+              </div>
             </article>
           {/each}
         </div>
@@ -666,6 +714,16 @@
               <div class="flex justify-between">
                 <span>Contrato Privado obligatorio (RN-06):</span>
                 <strong>{resultadoCotizacion.requiereContrato ? 'SÍ' : 'NO'}</strong>
+              </div>
+              <div class="pt-3 border-t border-emerald-200">
+                <a
+                  href={modoCotizar === 'COMBO'
+                    ? `/reservas/nueva?modo=COMBO&comboId=${comboSeleccionadoId}&inicio=${encodeURIComponent(fechaInicioLocal)}&fin=${encodeURIComponent(fechaFinLocal)}&feriado=${esFeriado ? '1' : '0'}`
+                    : `/reservas/nueva?modo=SIMPLE&espacioId=${espacioSeleccionadoId}&inicio=${encodeURIComponent(fechaInicioLocal)}&fin=${encodeURIComponent(fechaFinLocal)}&feriado=${esFeriado ? '1' : '0'}`}
+                  class="block w-full py-2.5 px-4 rounded-md bg-emerald-700 text-white text-xs font-bold text-center hover:bg-emerald-800"
+                >
+                  Continuar a Reservar este Horario →
+                </a>
               </div>
             </div>
           </div>

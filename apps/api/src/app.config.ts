@@ -57,6 +57,7 @@ export function configurarAplicacion(app: INestApplication): void {
     .addTag('Infraestructura — Tarifas y Cotizador', 'Tarifas dinámicas en Bs y motor de cotización en America/La_Paz')
     .addTag('Infraestructura — Servicios y Combos', 'Servicios adicionales con stock y paquetes combo transaccionales')
     .addTag('Infraestructura — Bloqueos de Mantenimiento', 'Bloqueos operativos con detección de reservas afectadas')
+    .addTag('Reservas, Extensiones >00:30 y Pase QR', 'Motor transaccional ACID de reservas, flujo >00:30, pase QR y check-in')
     .build();
 
   const documento = SwaggerModule.createDocument(app, swaggerConfig);
